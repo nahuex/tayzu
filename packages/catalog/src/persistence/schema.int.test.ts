@@ -331,6 +331,10 @@ const CATALOG_TABLES = [
   'catalog_entity_relation',
   'catalog_organization_appearance',
   'catalog_relation_definition',
+  'catalog_rule_deadline',
+  'catalog_rule_deadline_cursor',
+  'catalog_rule_deadline_walk',
+  'catalog_rule_exception',
   'catalog_rule_result',
   'catalog_rule_result_cursor',
   'catalog_rule_result_walk',
@@ -455,6 +459,8 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `0027_computed_properties`) adds the calculations of an entity and their cursor, asserted in
     // its `computed-properties-migration.int.test.ts`. Change 060 (task 3.1, migration
     // `0028_catalog_timer`) adds the timers, asserted in its `catalog-timer-migration.int.test.ts`.
+    // Change 057 (task 2.2, migration `0029_rule_deadlines`) adds the deadlines of the rules, their
+    // cursor and walk, and the exceptions, asserted in its `rule-deadlines-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
@@ -465,6 +471,10 @@ describe('0000_catalog_core migration (design D4)', () => {
       'catalog_entity_relation',
       'catalog_organization_appearance',
       'catalog_relation_definition',
+      'catalog_rule_deadline',
+      'catalog_rule_deadline_cursor',
+      'catalog_rule_deadline_walk',
+      'catalog_rule_exception',
       'catalog_rule_result',
       'catalog_rule_result_cursor',
       'catalog_rule_result_walk',

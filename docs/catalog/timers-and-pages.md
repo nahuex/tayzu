@@ -1,7 +1,7 @@
 # Timers and pages in an entity
 
 An entity can have a date that starts something when it comes, and texts and sites that are a page. It is
-change [`060-catalog-timer-and-page-properties`](../../openspec/changes/060-catalog-timer-and-page-properties/design.md).
+change [`060-catalog-timer-and-page-properties`](../../openspec/changes/archive/2026-12-29-060-catalog-timer-and-page-properties/design.md).
 
 | Type                 | Definition                                                  | How it is shown                               |
 | -------------------- | ----------------------------------------------------------- | --------------------------------------------- |

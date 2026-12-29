@@ -27,11 +27,18 @@ export type Place = {
   readonly last: Seq;
 };
 
-export async function selectPlace(tx: Tx, tenantId: string): Promise<Place | undefined> {
+/** Each loop has its own place. */
+export type Cursor = 'catalog_rule_result_cursor' | 'catalog_rule_deadline_cursor';
+
+export async function selectPlace(
+  tx: Tx,
+  tenantId: string,
+  cursor: Cursor = 'catalog_rule_result_cursor',
+): Promise<Place | undefined> {
   const { rows } = await tx.execute<Place>(sql`
     select c.xmin::text as mark, c.last_seq as position,
       greatest(c.last_seq, least(coalesce(s.last_seq, 0), k.last_seq)) as last
-    from catalog_rule_result_cursor c
+    from ${sql.identifier(cursor)} c
     left join catalog_tenant_sequence s on s.tenant_id = c.tenant_id
     left join catalog_calculation_cursor k on k.tenant_id = c.tenant_id
     where c.tenant_id = ${tenantId}
@@ -44,9 +51,10 @@ export async function movePlace(
   tx: Tx,
   tenantId: string,
   { mark, to, nextAt }: { readonly mark: string; readonly to: Seq; readonly nextAt: Date },
+  cursor: Cursor = 'catalog_rule_result_cursor',
 ): Promise<boolean> {
   const { rowCount } = await tx.execute(sql`
-    update catalog_rule_result_cursor set last_seq = ${to}, next_at = ${nextAt}
+    update ${sql.identifier(cursor)} set last_seq = ${to}, next_at = ${nextAt}
     where tenant_id = ${tenantId} and xmin = ${mark}::text::xid
   `);
   return rowCount === 1;
@@ -331,14 +339,16 @@ export interface ResultEvent {
 /** Nobody did it: the changes of the entity are in the snapshot. */
 const ACTOR = { type: 'system', id: 'rule-results' } as const;
 
-/** As `appendChangeEvent`, many at once. */
+/** As `appendChangeEvent`, many at once. `timer_expired`: of a deadline, and nothing of the result changed. */
 export async function appendResultEvents(
   tx: Tx,
   tenantId: string,
   events: readonly ResultEvent[],
   now: Date,
+  action: 'updated' | 'timer_expired' = 'updated',
 ): Promise<void> {
   if (events.length === 0) return;
+  const changed = action === 'updated' ? ['result'] : [];
   await tx.execute(sql`
     with counted as (
       insert into catalog_tenant_sequence (tenant_id, last_seq)
@@ -351,8 +361,8 @@ export async function appendResultEvents(
       (tenant_id, seq, occurred_at, actor_type, actor_id, action, resource_kind,
        blueprint_identifier, resource_identifier, version, changed_fields, snapshot)
     select ${tenantId}, c.last_seq - ${events.length}::int + e.place, ${now}, ${ACTOR.type},
-      ${ACTOR.id}, 'updated', 'rule_result', ${RULE_RESULT_IDENTIFIER}, e.value ->> 'identifier', 1,
-      '{result}', e.value -> 'snapshot'
+      ${ACTOR.id}, ${action}, 'rule_result', ${RULE_RESULT_IDENTIFIER}, e.value ->> 'identifier', 1,
+      ${textsOf(changed)}, e.value -> 'snapshot'
     from counted c, jsonb_array_elements(${jsonOf(events)}) with ordinality as e(value, place)
   `);
 }

@@ -670,6 +670,145 @@ resources:
       namedUser: true
       causedByCaller: false
       responderType: user
+  # 057 task 4.1 (design D5). `list` reads only `tenantId` and `blueprintId`.
+  exception_any_service_t1:
+    kind: scorecard_exception
+    id: _
+    attr:
+      tenantId: t1
+      blueprintId: service
+  exception_any_deployment_t1:
+    kind: scorecard_exception
+    id: _
+    attr:
+      tenantId: t1
+      blueprintId: deployment
+  # Asked by somebody else, and a person decides: only the role, the blueprint
+  # or the tenant can deny a decision.
+  exception_not_asker_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: false
+      deciderType: user
+  exception_not_asker_deployment_t1:
+    kind: scorecard_exception
+    id: exception-2
+    attr:
+      tenantId: t1
+      blueprintId: deployment
+      isAsker: false
+      deciderType: user
+  exception_asker_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: true
+      deciderType: user
+  # Asked by the agent that calls.
+  exception_asker_agent_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: true
+      deciderType: agent
+  exception_asker_absent_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      deciderType: user
+  exception_asker_malformed_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: 'false'
+      deciderType: user
+  exception_type_agent_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: false
+      deciderType: agent
+  exception_type_integration_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: false
+      deciderType: integration
+  exception_type_workflow_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: false
+      deciderType: workflow
+  exception_type_absent_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: false
+  exception_type_malformed_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: service
+      isAsker: false
+      deciderType: [user]
+  exception_blueprint_absent_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      isAsker: false
+      deciderType: user
+  exception_blueprint_malformed_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      blueprintId: [service]
+      isAsker: false
+      deciderType: user
+  exception_asker_blueprint_absent_t1:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      tenantId: t1
+      isAsker: true
+      deciderType: user
+  # Everything matches, but there is no `tenantId`.
+  exception_not_asker_no_tenant:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      blueprintId: service
+      isAsker: false
+      deciderType: user
+  exception_asker_no_tenant:
+    kind: scorecard_exception
+    id: exception-1
+    attr:
+      blueprintId: service
+      isAsker: true
+      deciderType: user
   # `launchedByCaller` is absent for `list`.
   workflow_run_any_t1:
     kind: workflow_run

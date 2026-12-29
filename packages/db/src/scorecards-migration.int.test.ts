@@ -23,8 +23,8 @@ import { runMigrations } from './index.js';
 
 const TABLE = 'catalog_scorecard';
 const TAG = '0024_scorecards';
-/** It goes down first in the scratch database: its tables depend on the one of this migration. */
-const NEXT_TAG = '0025_scorecard_groups_and_results';
+/** They go down first in the scratch database, in this order: their tables depend on the one of this migration. */
+const NEXT_TAGS = ['0029_rule_deadlines', '0025_scorecard_groups_and_results'];
 const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
 const UNIQUE_VIOLATION = '23505';
@@ -483,7 +483,7 @@ describe('the migration file 0024 (012 task 3.1; design D7)', () => {
     await admin.query(`create database ${escapeIdentifier(name)}`);
     scratch = { name, pool: new Pool({ connectionString: scratchDatabaseUrl(name), max: 2 }) };
     await runMigrations(scratch.pool);
-    await applyDown(scratch.pool, NEXT_TAG);
+    for (const tag of NEXT_TAGS) await applyDown(scratch.pool, tag);
   }, 120_000);
 
   afterAll(async () => {

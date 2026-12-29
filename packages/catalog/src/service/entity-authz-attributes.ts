@@ -53,6 +53,20 @@ export const ownerTeamSql = (tenantId: string, entityId: SQL): SQL => sql`(
 )`;
 
 /**
+ * Whether one of `teams` owns the entity. The list goes first, so that the owner of the rest is not
+ * worked out one by one.
+ */
+export const isOwnedBySql = (tenantId: string, entityId: SQL, teams: readonly string[]): SQL => {
+  const names = sql`any(${sql.param([...teams])}::text[])`;
+  return sql`(${entityId} in (
+    select r.source_entity_id from catalog_entity t
+    join catalog_blueprint b on b.tenant_id = t.tenant_id and b.id = t.blueprint_id
+    join catalog_entity_relation r on r.tenant_id = t.tenant_id and r.target_entity_id = t.id
+    where t.tenant_id = ${tenantId} and b.identifier = ${TEAM_BLUEPRINT_IDENTIFIER} and t.identifier = ${names}
+  ) and ${ownerTeamSql(tenantId, entityId)} = ${names})`;
+};
+
+/**
  * Optional ownership resolution (Q137). The default is the `ownerTeam` direct
  * relation and no inherited chain, so production is unchanged until a chain can be declared.
  */

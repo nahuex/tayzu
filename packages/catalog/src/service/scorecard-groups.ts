@@ -62,6 +62,7 @@ import {
   inputString,
   type MutationKind,
 } from './pipeline.js';
+import { startDeadlines } from './rule-deadlines.js';
 
 /** The stored results of its scorecards go with them, and can be many (D7). */
 const WRITE_TIMEOUT_MS = 30_000;
@@ -387,6 +388,11 @@ export function createScorecardGroupService({
       const { definition, scorecards } = parsed;
       const { tenantId, actor } = ctx;
       const tx = drizzle(client);
+      await startDeadlines(
+        tx,
+        tenantId,
+        scorecards.map((own) => own.definition),
+      );
       await lockScorecardGroups(tx, tenantId);
       const others = await selectScorecardGroups(tx, tenantId);
       if (others.some(({ identifier }) => identifier === definition.identifier)) {
@@ -432,9 +438,15 @@ export function createScorecardGroupService({
     handler: async ({ ctx, client, input }) => {
       const { tenantId, actor } = ctx;
       const tx = drizzle(client);
-      const current = await requireGroup(tx, tenantId, input, { forUpdate: true });
+      if (groupOf(input) === '_') throw new CatalogError('CATALOG_NOT_FOUND', 'Group not found');
       // Pure and already checked by `validateInput`; parsed again for its values.
       const { expectedVersion, parsed } = parseUpdate(input, limits);
+      await startDeadlines(
+        tx,
+        tenantId,
+        parsed.scorecards.map((own) => own.definition),
+      );
+      const current = await requireGroup(tx, tenantId, input, { forUpdate: true });
       if (expectedVersion !== current.version) {
         throw new CatalogError('CATALOG_VERSION_CONFLICT', 'Group was updated by someone else');
       }

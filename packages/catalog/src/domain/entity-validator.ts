@@ -24,6 +24,7 @@ import type {
   PropertyDefinition,
   StringPropertyDefinition,
 } from './property-schema.js';
+import { isRealInstant } from './instant.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 
 const MAX_LINK_TEXT = 256;
@@ -62,14 +63,6 @@ re2RegExpEngine.code = 'catalogRe2RegExp';
 function isHttpUrl(value: string): boolean {
   const lower = value.toLowerCase();
   return lower.startsWith('http://') || lower.startsWith('https://');
-}
-
-/** The format alone takes February 30, which `Date` reads as March 2. */
-function isRealInstant(value: string): boolean {
-  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
-  if (year === undefined || month === undefined || day === undefined) return false;
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return day <= lastDay && !Number.isNaN(Date.parse(value));
 }
 
 /** The address of a link has the same rules everywhere. */

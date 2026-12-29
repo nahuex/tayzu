@@ -1,7 +1,7 @@
 /** `/scorecards` (012 task 5.5, design D8). */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { renderCatalogApp, stubBrowser } from '../__fixtures__/catalog-app.js';
 import { SERVER_TEXT } from '../__fixtures__/customization-server.js';
@@ -109,4 +109,61 @@ it('says that they could not be loaded', async () => {
     'The scorecards could not be loaded. Try again later.',
   );
   expect(main().queryByText('There are no scorecards yet.')).not.toBeInTheDocument();
+});
+
+describe('the exceptions that wait for the person (057 D6)', () => {
+  const waitingFor = (scorecard: string, count: number) => ({
+    blueprint: 'service',
+    scorecard,
+    count,
+  });
+
+  it('says how many there are of each scorecard: one, several or none', async () => {
+    const other = scorecardFixture({ identifier: 'costs', title: 'Costs' });
+    await open({
+      scorecards: [scorecardFixture(), SECURITY, other],
+      waiting: [waitingFor('production-readiness', 1), waitingFor('security', 3)],
+    });
+
+    expect(await main().findByText('1 exception waits for you')).toBeVisible();
+    expect(await itemOf('Production readiness')).toHaveTextContent('1 exception waits for you');
+    expect(await itemOf('Security')).toHaveTextContent('3 exceptions wait for you');
+    expect(await itemOf('Costs')).not.toHaveTextContent('for you');
+  });
+
+  it('are of the scorecard of that blueprint, and not of another with the same name', async () => {
+    await open({
+      scorecards: [scorecardFixture({ blueprint: 'library', title: 'Libraries' }), SECURITY],
+      waiting: [waitingFor('production-readiness', 2), waitingFor('security', 1)],
+    });
+
+    expect(await main().findByText('1 exception waits for you')).toBeVisible();
+    expect(await itemOf('Libraries')).not.toHaveTextContent('for you');
+  });
+
+  it('do not break the page when they cannot be loaded', async () => {
+    const server = createScorecardsServer();
+    server.fail(ROUTES.waiting, BROKEN);
+    await renderCatalogApp(LIST_PATH, server);
+    await screen.findByRole('heading', { level: 1, name: 'Scorecards' });
+
+    expect(await itemOf('Production readiness')).toHaveTextContent('2 rules');
+    await waitFor(() => {
+      expect(server.callsTo(ROUTES.waiting)).not.toEqual([]);
+    });
+    expect(await itemOf('Production readiness')).toBeVisible();
+    expect(main().queryByText(/for you/)).not.toBeInTheDocument();
+    expect(main().getByRole('link', { name: 'New scorecard' })).toBeVisible();
+  });
+
+  it('are said in Spanish', async () => {
+    window.localStorage.setItem('tayzu.locale', 'es');
+    await open({
+      scorecards: [scorecardFixture(), SECURITY],
+      waiting: [waitingFor('production-readiness', 1), waitingFor('security', 3)],
+    });
+
+    expect(await main().findByText('1 excepción te espera')).toBeVisible();
+    expect(await itemOf('Security')).toHaveTextContent('3 excepciones te esperan');
+  });
 });

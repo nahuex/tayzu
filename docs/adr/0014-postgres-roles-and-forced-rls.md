@@ -172,7 +172,8 @@ on nine Better Auth tables. Everything else above still holds: no role has
    no `DELETE` on the last one, because no operation deletes an appearance.
    `0024` (`012`) adds `catalog_scorecard`, with the same policies, and `0025`
    (`013`) `catalog_scorecard_group`, `catalog_rule_result`,
-   `catalog_rule_result_walk` and `catalog_rule_result_cursor`.
+   `catalog_rule_result_walk` and `catalog_rule_result_cursor`. `0029` (`057`) adds
+   `catalog_rule_deadline`, its `_walk` and its `_cursor`, and `catalog_rule_exception`.
 
 5. **The migrations that carry the grants.** Each is its own Checkpoint 3
    review and has a `down` script next to it: `0012_tenant_deletion` (the
@@ -235,6 +236,10 @@ role changes what it could do before.
    | `workflow_secret`         | Read the tenant and which key locked it. Never the name or the value                                                         |
    | `catalog_tenant_sequence` | Read the tenant and the number of its last change                                                                            |
    | `tenant_deletion_marker`  | Read the tenant and the state of a pending deletion                                                                          |
+
+   Later changes add what says whose turn it is, and nothing that a tenant wrote. The last one is `0029` (`057`): the tenant, the
+   last change and the next time of `catalog_rule_deadline_cursor`, and the tenant and the next notice of
+   `catalog_rule_deadline`.
 
    It has no grant on the definitions, on the outputs, on another table of the catalog or
    on `auth`. Once it has the work, the worker reads and writes as `tayzu_app` with the

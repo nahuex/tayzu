@@ -24,6 +24,8 @@ import type { BlueprintService } from '../service/blueprints.js';
 import type { EntityService } from '../service/entities.js';
 import type { LayoutService } from '../service/layouts.js';
 import type { SavedViewService } from '../service/saved-views.js';
+import type { RuleDeadlineService } from '../service/rule-deadline-reads.js';
+import type { RuleExceptionService } from '../service/rule-exceptions.js';
 import type { ScorecardGroupService } from '../service/scorecard-groups.js';
 import type { ScorecardService } from '../service/scorecards.js';
 import type { TeamService } from '../service/teams.js';
@@ -37,6 +39,8 @@ export interface CatalogRouterServices {
   readonly views: SavedViewService;
   readonly appearance: AppearanceService;
   readonly scorecards: ScorecardService;
+  readonly ruleDeadlines: RuleDeadlineService;
+  readonly ruleExceptions: RuleExceptionService;
   readonly scorecardGroups: ScorecardGroupService;
   readonly teams: TeamService;
 }
@@ -214,6 +218,37 @@ export function createCatalogRouter(services: CatalogRouterServices) {
       ),
       levels: os.scorecards.levels.handler(({ context, input }) =>
         run(() => services.scorecards.levels(context, input)),
+      ),
+    },
+    ruleDeadlines: {
+      ofEntity: os.ruleDeadlines.ofEntity.handler(({ context, input }) =>
+        run(() => services.ruleDeadlines.ofEntity(context, input)),
+      ),
+      list: os.ruleDeadlines.list.handler(({ context, input }) =>
+        run(() => services.ruleDeadlines.list(context, input)),
+      ),
+    },
+    ruleExceptions: {
+      ask: os.ruleExceptions.ask.handler(({ context, input }) =>
+        run(() => services.ruleExceptions.ask(context, input)),
+      ),
+      list: os.ruleExceptions.list.handler(({ context, input }) =>
+        run(() => services.ruleExceptions.list(context, input)),
+      ),
+      waiting: os.ruleExceptions.waiting.handler(({ context, input }) =>
+        run(() => services.ruleExceptions.waiting(context, input)),
+      ),
+      withdraw: os.ruleExceptions.withdraw.handler(({ context, input }) =>
+        run(() => services.ruleExceptions.withdraw(context, input)),
+      ),
+      approve: os.ruleExceptions.approve.handler(({ context, input }) =>
+        run(() => services.ruleExceptions.approve(context, input)),
+      ),
+      reject: os.ruleExceptions.reject.handler(({ context, input }) =>
+        run(() => services.ruleExceptions.reject(context, input)),
+      ),
+      revoke: os.ruleExceptions.revoke.handler(({ context, input }) =>
+        run(() => services.ruleExceptions.revoke(context, input)),
       ),
     },
     scorecardGroups: {

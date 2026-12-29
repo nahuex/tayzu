@@ -66,7 +66,9 @@ export const ENTITY_EVENTS = [
  * only this trigger knows it.
  */
 export const RULE_RESULT = '_rule_result';
-const RULE_RESULT_EVENTS: readonly string[] = ['ENTITY_UPDATED', 'ANY_ENTITY_CHANGE'];
+const RULE_RESULT_EVENTS: readonly string[] = ['ENTITY_UPDATED', 'ANY_ENTITY_CHANGE', TIMER_EVENT];
+/** The dates of a rule with a deadline (057 design D3). */
+const RULE_RESULT_DATES = ['reminder_date', 'due_date'] as const;
 export const WEBHOOK_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
 const ON_FAILURE = ['terminate', 'continue'] as const;
@@ -242,7 +244,10 @@ function readEventTrigger(value: unknown, path: string): EventTriggerConfig {
   const eventType = readChoice(type, `${path}/event/type`, ENTITY_EVENTS);
   const isAboutRules = blueprintIdentifier === RULE_RESULT;
   if (isAboutRules && !RULE_RESULT_EVENTS.includes(eventType)) {
-    refuse(`${path}/event/type`, 'The result of a rule only changes: use ENTITY_UPDATED');
+    refuse(
+      `${path}/event/type`,
+      `The result of a rule only changes: use ENTITY_UPDATED or ${TIMER_EVENT}`,
+    );
   }
   if (propertyIdentifier !== undefined && eventType !== TIMER_EVENT) {
     refuse(`${path}/event/propertyIdentifier`, `Only for ${TIMER_EVENT}`);
@@ -256,10 +261,9 @@ function readEventTrigger(value: unknown, path: string): EventTriggerConfig {
         ? RULE_RESULT
         : readOwnBlueprint(blueprintIdentifier, `${path}/event/blueprintIdentifier`),
       ...(propertyIdentifier !== undefined && {
-        propertyIdentifier: parsePropertyIdentifier(
-          propertyIdentifier,
-          `${path}/event/propertyIdentifier`,
-        ),
+        propertyIdentifier: isAboutRules
+          ? readChoice(propertyIdentifier, `${path}/event/propertyIdentifier`, RULE_RESULT_DATES)
+          : parsePropertyIdentifier(propertyIdentifier, `${path}/event/propertyIdentifier`),
       }),
     },
     ...(condition !== undefined && {

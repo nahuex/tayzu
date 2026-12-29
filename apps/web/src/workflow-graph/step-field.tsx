@@ -172,7 +172,13 @@ export function StepFieldControl(props: StepFieldProps): React.JSX.Element {
                 onChange(event.target.value === '' ? undefined : event.target.value);
               }}
             >
-              {byDefault === undefined && <option value="">{t('graph.choose')}</option>}
+              {byDefault === undefined && (
+                <option value="">
+                  {field.whenEmpty === undefined
+                    ? t('graph.choose')
+                    : t(`graph.option.${field.whenEmpty}`)}
+                </option>
+              )}
               {(isKnown ? options : [text, ...options]).map((option) => (
                 <option key={option} value={option}>
                   {field.isLiteral === true || !options.includes(option)

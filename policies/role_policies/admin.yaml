@@ -69,3 +69,7 @@ rolePolicy:
     # scorecard_group.yaml.
     - resource: scorecard_group
       allowActions: [list, view, create, update, delete]
+    # 057 task 4.1 (design D5). Only the ceiling: scorecard_exception.yaml denies
+    # a decision to an admin that asked for it, or that is not a person.
+    - resource: scorecard_exception
+      allowActions: [list, approve, reject, revoke, withdraw]

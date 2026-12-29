@@ -724,6 +724,9 @@ const scorecardRuleSchema = z.object({
   description: z.string().optional(),
   level: z.string(),
   query: scorecardQuerySchema,
+  deadline: z
+    .object({ days: z.number().int(), remindDays: z.array(z.number().int()).readonly().optional() })
+    .optional(),
 });
 
 /** `../service/scorecards.ts`'s `ScorecardOutput`. */
@@ -833,7 +836,7 @@ const entityScorecardsOutputSchema = z.object({
         rules: z
           .array(
             scorecardRuleSchema
-              .omit({ query: true })
+              .omit({ query: true, deadline: true })
               .extend({ result: z.enum(['passed', 'notPassed', 'cannotBeChecked']) }),
           )
           .readonly(),
@@ -854,6 +857,91 @@ const entityLevelsOutputSchema = z.object({
     )
     .readonly(),
 });
+
+/** `../service/rule-exceptions.ts`'s `NamedActor`. */
+const namedActorSchema = z.object({
+  type: actorTypeOutputSchema,
+  id: z.string(),
+  name: z.string().nullable(),
+});
+
+const exceptionStateSchema = z.enum([
+  'waiting',
+  'approved',
+  'rejected',
+  'withdrawn',
+  'revoked',
+  'ended',
+]);
+
+/** `../service/rule-exceptions.ts`'s `RuleExceptionOutput`. */
+const ruleExceptionSchema = z.object({
+  id: z.string(),
+  rule: z.string(),
+  reason: z.string(),
+  until: z.string(),
+  state: exceptionStateSchema,
+  askedAt: z.string(),
+  askedBy: namedActorSchema,
+  askedFor: namedActorSchema.optional(),
+  isPersonKnown: z.boolean(),
+  decidedAt: z.string().optional(),
+  decidedBy: namedActorSchema.optional(),
+  canDecide: z.boolean(),
+  canWithdraw: z.boolean(),
+});
+
+const entityNameSchema = z.object({ identifier: z.string(), title: z.string() });
+
+const ruleExceptionListOutputSchema = z.object({
+  items: z.array(ruleExceptionSchema.extend({ entity: entityNameSchema })).readonly(),
+  cursor: z.string().optional(),
+});
+
+const waitingExceptionsOutputSchema = z.object({
+  items: z
+    .array(z.object({ blueprint: z.string(), scorecard: z.string(), count: z.number().int() }))
+    .readonly(),
+});
+
+const exceptionOutputSchema = z.object({ id: z.string(), state: exceptionStateSchema });
+
+/** `../service/rule-deadline-reads.ts`'s `EntityDeadlinesOutput`. */
+const entityDeadlinesOutputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        scorecard: z.string(),
+        rule: z.string(),
+        since: z.string().optional(),
+        dueAt: z.string().optional(),
+        exception: ruleExceptionSchema.optional(),
+      }),
+    )
+    .readonly(),
+  canAsk: z.boolean(),
+});
+
+/** `../service/rule-deadline-reads.ts`'s `ListDeadlinesOutput`. */
+const ruleDeadlineListOutputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        entity: entityNameSchema,
+        rule: z.string(),
+        since: z.string(),
+        dueAt: z.string(),
+        exception: z
+          .object({ state: z.enum(['waiting', 'approved']), until: z.string() })
+          .optional(),
+      }),
+    )
+    .readonly(),
+  cursor: z.string().optional(),
+  canListExceptions: z.boolean(),
+});
+
+const exceptionInputSchema = z.strictObject({ exception: z.string() });
 
 const scorecardInputSchema = z.strictObject({ blueprint: z.string(), scorecard: z.string() });
 
@@ -1081,6 +1169,70 @@ export const catalogContract = oc.router({
       .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/entities/scorecards' })
       .input(z.strictObject({ blueprint: z.string(), entities: z.array(z.string()) }))
       .output(entityLevelsOutputSchema),
+  },
+  ruleDeadlines: {
+    ofEntity: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities/{entity}/deadlines' })
+      .input(z.strictObject({ blueprint: z.string(), entity: z.string() }))
+      .output(entityDeadlinesOutputSchema),
+    list: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}/deadlines' })
+      .input(
+        scorecardInputSchema.extend({
+          late: queryBooleanSchema.optional(),
+          mine: queryBooleanSchema.optional(),
+          pageSize: queryIntegerSchema.optional(),
+          cursor: z.string().optional(),
+        }),
+      )
+      .output(ruleDeadlineListOutputSchema),
+  },
+  ruleExceptions: {
+    ask: oc
+      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/entities/{entity}/exceptions' })
+      .input(
+        z.strictObject({
+          blueprint: z.string(),
+          entity: z.string(),
+          scorecard: z.string(),
+          rule: z.string(),
+          reason: z.string(),
+          until: z.string(),
+        }),
+      )
+      .output(exceptionOutputSchema),
+    list: oc
+      .route({
+        method: 'GET',
+        path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}/exceptions',
+      })
+      .input(
+        scorecardInputSchema.extend({
+          pageSize: queryIntegerSchema.optional(),
+          cursor: z.string().optional(),
+        }),
+      )
+      .output(ruleExceptionListOutputSchema),
+    waiting: oc
+      .route({ method: 'GET', path: '/v1/exceptions/waiting' })
+      .input(z.strictObject({}))
+      .output(waitingExceptionsOutputSchema),
+    withdraw: oc
+      .route({ method: 'POST', path: '/v1/exceptions/{exception}/withdraw' })
+      .input(exceptionInputSchema)
+      .output(exceptionOutputSchema),
+    approve: oc
+      .route({ method: 'POST', path: '/v1/exceptions/{exception}/approve' })
+      .input(exceptionInputSchema)
+      .output(exceptionOutputSchema),
+    reject: oc
+      .route({ method: 'POST', path: '/v1/exceptions/{exception}/reject' })
+      .input(exceptionInputSchema)
+      .output(exceptionOutputSchema),
+    revoke: oc
+      .route({ method: 'POST', path: '/v1/exceptions/{exception}/revoke' })
+      .input(exceptionInputSchema)
+      .output(exceptionOutputSchema),
   },
   scorecardGroups: {
     list: oc

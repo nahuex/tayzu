@@ -246,6 +246,82 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
     conditionalAttributes: ['tayzu.catalog.scorecard.rule.count', 'tayzu.catalog.result.count'],
   },
+  // 057 design, Observability contract.
+  {
+    name: 'catalog.rule_deadline.ofEntity',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_deadline.list',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_exception.ask',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_exception.list',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_exception.withdraw',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_exception.approve',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_exception.reject',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_exception.revoke',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.rule_exception.waiting',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
   // 013 design, Observability contract.
   {
     name: 'catalog.scorecard_group.list',
@@ -428,6 +504,20 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: [sharedAttributeKeys.tenantId],
     conditionalAttributes: ['tayzu.catalog.timers.count', 'error.type'],
   },
+  {
+    // 057 design D2: one step of the loop that keeps the dates of the rules of a tenant. No operation calls it.
+    name: 'catalog.rule_deadlines.refresh',
+    kind: 'child',
+    requiredAttributes: [sharedAttributeKeys.tenantId],
+    conditionalAttributes: ['tayzu.catalog.rule_deadlines.count', 'error.type'],
+  },
+  {
+    // 057 design D3: one step over the dates of a tenant that came. No operation calls it.
+    name: 'catalog.rule_deadlines.turn',
+    kind: 'child',
+    requiredAttributes: [sharedAttributeKeys.tenantId],
+    conditionalAttributes: ['tayzu.catalog.rule_deadlines.count', 'error.type'],
+  },
 ];
 
 export type MetricInstrumentType = 'counter' | 'histogram';
@@ -542,6 +632,24 @@ export const METRICS: readonly MetricContract[] = [
     unit: 's',
     attributes: [],
   },
+  {
+    name: 'tayzu.catalog.rule_deadlines',
+    instrumentType: 'counter',
+    unit: '{notice}',
+    attributes: ['tayzu.catalog.rule_deadlines.notice'],
+  },
+  {
+    name: 'tayzu.catalog.rule_exceptions',
+    instrumentType: 'counter',
+    unit: '{exception}',
+    attributes: ['tayzu.catalog.rule_exceptions.outcome'],
+  },
+  {
+    name: 'tayzu.catalog.rule_deadlines.lag',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
 ];
 
 export type LogSeverity = 'INFO' | 'WARN' | 'ERROR';
@@ -571,6 +679,13 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.change_event.seq',
       // 047 design D9: present only for a `saved_view`.
       'tayzu.catalog.view.visibility',
+      // 057 design D5: present only for a `rule_exception`.
+      'tayzu.catalog.rule_exception.state',
+      'tayzu.catalog.rule_exception.until',
+      'tayzu.catalog.rule_exception.entity.id',
+      'tayzu.catalog.rule_exception.scorecard.id',
+      'tayzu.catalog.rule_exception.asked_by.type',
+      'tayzu.catalog.rule_exception.asked_by.id',
     ],
   },
   {
@@ -630,6 +745,11 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
   },
   {
     name: 'catalog.rule_result.failed',
+    severity: 'ERROR',
+    attributes: [sharedAttributeKeys.tenantId, 'error.type'],
+  },
+  {
+    name: 'catalog.rule_deadlines.failed',
     severity: 'ERROR',
     attributes: [sharedAttributeKeys.tenantId, 'error.type'],
   },

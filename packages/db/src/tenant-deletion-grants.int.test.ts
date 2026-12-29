@@ -66,10 +66,11 @@ const NON_PURGE_ROLES = [
 
 /**
  * The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2;
- * the last twenty-three are 047's, migration `0020`, 012's, migration `0024`, 013's,
+ * the last twenty-seven are 047's, migration `0020`, 012's, migration `0024`, 013's,
  * migration `0025`, 004's,
  * migration `0021`, 006's, migration `0022`, 055's, migration `0023`, 007's,
- * migration `0026`, 011's, migration `0027`, and 060's, migration `0028`).
+ * migration `0026`, 011's, migration `0027`, 060's, migration `0028`, and 057's,
+ * migration `0029`).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -89,6 +90,10 @@ const TENANT_TABLES = [
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
   'catalog_timer',
+  'catalog_rule_deadline',
+  'catalog_rule_deadline_walk',
+  'catalog_rule_deadline_cursor',
+  'catalog_rule_exception',
   'catalog_organization_appearance',
   'integration',
   'integration_run',
@@ -129,6 +134,10 @@ const DELETE_ORDER: readonly TenantTable[] = [
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
   'catalog_timer',
+  'catalog_rule_deadline',
+  'catalog_rule_deadline_walk',
+  'catalog_rule_deadline_cursor',
+  'catalog_rule_exception',
   'catalog_entity_relation',
   'catalog_entity',
   'catalog_relation_definition',
@@ -162,6 +171,10 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_entity_calculation: 1,
   catalog_calculation_cursor: 1,
   catalog_timer: 1,
+  catalog_rule_deadline: 1,
+  catalog_rule_deadline_walk: 1,
+  catalog_rule_deadline_cursor: 1,
+  catalog_rule_exception: 1,
   catalog_organization_appearance: 1,
   integration: 1,
   integration_run: 2,
@@ -440,6 +453,32 @@ async function seedTenantData(tenantId: string): Promise<void> {
       `insert into catalog_timer (tenant_id, entity_id, property, ends_at, set_seq)
        values ($1, $2, 'expiresAt', now(), 1)`,
       [tenantId, sourceEntityId],
+    );
+    await client.query(
+      `insert into catalog_rule_deadline
+         (tenant_id, scorecard_id, entity_id, rule, basis, since, due_at, notice_at, causes,
+          more_causes)
+       values ($1, $2, $3, 'has-owner', 'basis-1', now(), now(), now(), '{1}'::bigint[], false)`,
+      [tenantId, scorecardId, sourceEntityId],
+    );
+    await client.query(
+      `insert into catalog_rule_deadline_walk
+         (tenant_id, scorecard_id, scorecard_version, blueprint_version, basis, is_walking)
+       values ($1, $2, 1, 1, 'basis-1', false)`,
+      [tenantId, scorecardId],
+    );
+    await client.query(
+      `insert into catalog_rule_deadline_cursor (tenant_id, last_seq, next_at)
+       values ($1, 1, now())`,
+      [tenantId],
+    );
+    await client.query(
+      `insert into catalog_rule_exception
+         (tenant_id, id, scorecard_id, entity_id, rule, basis, reason, until, state, asked_at,
+          asked_by_type, asked_by_id)
+       values ($1, $2, $3, $4, 'has-owner', 'basis-1', 'The team is moving', now(), 'waiting', now(),
+               'user', $5)`,
+      [tenantId, randomUUID(), scorecardId, sourceEntityId, actorId],
     );
     await client.query(
       `insert into catalog_organization_appearance

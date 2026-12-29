@@ -1,7 +1,7 @@
 /**
  * How a spec sees what a workflow sent, and answers for its receiver (006 task 12.1). `e2e.sh up`
  * starts `scripts/ci/e2e-receiver.ts`: a receiver of webhooks behind TLS, which answers `202` to
- * every request, and on another port of 127.0.0.1 the two operations of this file. Only the
+ * every request, and on another port of 127.0.0.1 the operations of this file. Only the
  * workflows worker reaches it as `https://receiver.example.com`. Its addresses are in a file of the
  * run's state directory.
  *
@@ -42,6 +42,13 @@ export interface JobReport {
   readonly report: unknown;
 }
 
+/** The dates of the rules of one entity, as if they had started `days` before (057 task 6.1). */
+export interface PastDays {
+  readonly tenantId: string;
+  readonly entity: string;
+  readonly days: number;
+}
+
 export function readReceiverState(): ReceiverState {
   const path = join(dirname(seedFilePath()), RECEIVER_STATE_FILE);
   return JSON.parse(readFileSync(path, 'utf8')) as ReceiverState;
@@ -60,6 +67,11 @@ async function control(path: string, body: unknown): Promise<unknown> {
 /** What arrived at `path`, the oldest first. Each spec uses a path that no other one has. */
 export async function receivedAt(path: string): Promise<readonly ReceivedRequest[]> {
   return (await control('/received', { path })) as readonly ReceivedRequest[];
+}
+
+/** A deadline has at least one day, so the time of its dates is moved. Gives how many there were. */
+export async function letDaysPass(past: PastDays): Promise<number> {
+  return ((await control('/past-days', past)) as { readonly moved: number }).moved;
 }
 
 /** Sends a report to the API, and gives the status of its answer. */

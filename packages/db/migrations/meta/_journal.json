@@ -204,6 +204,13 @@
       "when": 1798557976090,
       "tag": "0028_catalog_timer",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798566599668,
+      "tag": "0029_rule_deadlines",
+      "breakpoints": true
     }
   ]
 }

@@ -276,7 +276,7 @@ async function readMarker(tenantId: string): Promise<Marker | undefined> {
   return rows[0];
 }
 
-/** The tables of 047 (migration `0020`), 012 (`0024`), 013 (`0025`), 011 (`0027`) and 060 (`0028`), fixed literals. */
+/** The tables of 047 (migration `0020`), 012 (`0024`), 013 (`0025`), 011 (`0027`), 060 (`0028`) and 057 (`0029`), fixed literals. */
 const CUSTOMIZATION_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
@@ -288,6 +288,10 @@ const CUSTOMIZATION_TABLES = [
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
   'catalog_timer',
+  'catalog_rule_deadline',
+  'catalog_rule_deadline_walk',
+  'catalog_rule_deadline_cursor',
+  'catalog_rule_exception',
   'catalog_organization_appearance',
 ] as const;
 
@@ -307,6 +311,10 @@ async function customizationRows(tenantId: string): Promise<CustomizationRows> {
     catalog_entity_calculation: [],
     catalog_calculation_cursor: [],
     catalog_timer: [],
+    catalog_rule_deadline: [],
+    catalog_rule_deadline_walk: [],
+    catalog_rule_deadline_cursor: [],
+    catalog_rule_exception: [],
     catalog_organization_appearance: [],
   };
   for (const table of CUSTOMIZATION_TABLES) {
@@ -329,7 +337,7 @@ async function seedAppearance(tenantId: string): Promise<void> {
   );
 }
 
-/** A layout, two views and a scorecard of a group with a result, a calculation, a timer, and the appearance. */
+/** A layout, two views, a scorecard of a group with a result, a deadline and an exception, a calculation, a timer, and the appearance. */
 async function seedCustomization(tenantId: string): Promise<void> {
   const actorId = `actor-${randomUUID()}`;
   await ownerQuery(
@@ -401,6 +409,32 @@ async function seedCustomization(tenantId: string): Promise<void> {
     `insert into catalog_timer (tenant_id, entity_id, property, ends_at, set_seq)
      select tenant_id, id, 'expiresAt', now(), 1 from catalog_entity where tenant_id = $1 limit 1`,
     [tenantId],
+  );
+  await ownerQuery(
+    `insert into catalog_rule_deadline
+       (tenant_id, scorecard_id, entity_id, rule, basis, since, due_at, notice_at, causes, more_causes)
+     select tenant_id, $2, id, 'has-owner', 'basis-1', now(), now(), now(), '{1}'::bigint[], false
+       from catalog_entity where tenant_id = $1 limit 1`,
+    [tenantId, scorecardId],
+  );
+  await ownerQuery(
+    `insert into catalog_rule_deadline_walk
+       (tenant_id, scorecard_id, scorecard_version, blueprint_version, basis, is_walking)
+     values ($1, $2, 1, 1, 'basis-1', false)`,
+    [tenantId, scorecardId],
+  );
+  await ownerQuery(
+    `insert into catalog_rule_deadline_cursor (tenant_id, last_seq, next_at) values ($1, 1, now())`,
+    [tenantId],
+  );
+  await ownerQuery(
+    `insert into catalog_rule_exception
+       (tenant_id, id, scorecard_id, entity_id, rule, basis, reason, until, state, asked_at,
+        asked_by_type, asked_by_id)
+     select tenant_id, $2, $3, id, 'has-owner', 'basis-1', 'The team is moving', now(), 'waiting',
+            now(), 'user', $4
+       from catalog_entity where tenant_id = $1 limit 1`,
+    [tenantId, randomUUID(), scorecardId, actorId],
   );
   await seedAppearance(tenantId);
 }
@@ -704,6 +738,10 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     catalog_entity_calculation: [],
     catalog_calculation_cursor: [],
     catalog_timer: [],
+    catalog_rule_deadline: [],
+    catalog_rule_deadline_walk: [],
+    catalog_rule_deadline_cursor: [],
+    catalog_rule_exception: [],
     catalog_organization_appearance: [],
   };
 
@@ -727,6 +765,10 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     expect(before.catalog_entity_calculation).toHaveLength(1);
     expect(before.catalog_calculation_cursor).toHaveLength(1);
     expect(before.catalog_timer).toHaveLength(1);
+    expect(before.catalog_rule_deadline).toHaveLength(1);
+    expect(before.catalog_rule_deadline_walk).toHaveLength(1);
+    expect(before.catalog_rule_deadline_cursor).toHaveLength(1);
+    expect(before.catalog_rule_exception).toHaveLength(1);
     expect(before.catalog_organization_appearance).toHaveLength(1);
 
     await purge(tenantId);

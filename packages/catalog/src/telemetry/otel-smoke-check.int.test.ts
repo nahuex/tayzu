@@ -144,6 +144,8 @@ import type { CatalogContext } from '../domain/context.js';
 import { isCatalogError, type CatalogErrorCode } from '../domain/errors.js';
 import { createBlueprintService, type BlueprintService } from '../service/blueprints.js';
 import { createCalculations } from '../service/calculations.js';
+import { createRuleDeadlines } from '../service/rule-deadlines.js';
+import { createRuleNotices } from '../service/rule-notices.js';
 import { createTimers } from '../service/timers.js';
 import { createEntityService, type EntityService } from '../service/entities.js';
 import { createCatalogRouter } from '../api/router.js';
@@ -203,12 +205,19 @@ const SEVERITY_NUMBER_BY_NAME: Record<LogEventContract['severity'], SeverityNumb
  * design.md as present "when present" (an actor delegate), not on every
  * record. None of this file's scenarios use `actor.onBehalfOf`, so this test
  * does not require them on every captured record of that event. The visibility
- * is present only for a `saved_view` (047 design D9), which has its own check.
+ * is present only for a `saved_view` (047 design D9), which has its own check, and so
+ * are the attributes of a `rule_exception` (057 design D5).
  */
 const CONDITIONAL_LOG_ATTRIBUTES: ReadonlySet<string> = new Set([
   'tayzu.actor.on_behalf_of.type',
   'tayzu.actor.on_behalf_of.id',
   'tayzu.catalog.view.visibility',
+  'tayzu.catalog.rule_exception.state',
+  'tayzu.catalog.rule_exception.until',
+  'tayzu.catalog.rule_exception.entity.id',
+  'tayzu.catalog.rule_exception.scorecard.id',
+  'tayzu.catalog.rule_exception.asked_by.type',
+  'tayzu.catalog.rule_exception.asked_by.id',
 ]);
 
 /** Tracks new spans of `name` appended after this call, without depending on a `forceFlush()` (`SimpleSpanProcessor` exports synchronously on `span.end()`). */
@@ -313,6 +322,19 @@ const SCORECARD_GROUP_OPERATIONS = [
   'scorecard_group.list',
   'scorecard_group.update',
   'scorecard_group.delete',
+] as const;
+
+/** 057 design, Observability contract: the values `tayzu.catalog.operation` gains. */
+const RULE_DATE_OPERATIONS = [
+  'rule_deadline.ofEntity',
+  'rule_deadline.list',
+  'rule_exception.ask',
+  'rule_exception.list',
+  'rule_exception.waiting',
+  'rule_exception.withdraw',
+  'rule_exception.approve',
+  'rule_exception.reject',
+  'rule_exception.revoke',
 ] as const;
 
 /**
@@ -1245,6 +1267,107 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     expect(steps.at(-1)).toEqual(stepOf(0, 0));
 
     // ---------------------------------------------------------------
+    // The dates of the rules and their exceptions (057 tasks 2.3 to 4.5): the loop, the nine
+    // operations, a reminder and an end, and a step of each one that fails. The last span of each
+    // name is a success, as above.
+    // ---------------------------------------------------------------
+    const dated = await world.tenant({ api: NO_OWNER, web: NO_OWNER }, [
+      {
+        blueprint: 'service',
+        identifier: 'production',
+        title: 'Production',
+        rules: [
+          {
+            ...ruleOf('has-owner', 'Silver', condition('owner', 'isNotEmpty')),
+            deadline: { days: 30, remindDays: [7] },
+          },
+        ],
+      },
+    ]);
+    const ofDated = { 'tayzu.tenant.id': dated.tenantId };
+    const DAY_MS = 86_400_000;
+    const loopAt = (now: number, own = world.app) =>
+      createRuleDeadlines({ pool: own, now: () => new Date(now) }).refresh(dated.tenantId);
+    const noticesAt = (now: number, own = world.app) =>
+      createRuleNotices({ pool: own, now: () => new Date(now) }).tell(dated.tenantId, {
+        isTold: true,
+      });
+    const broke = Date.now() - 10 * DAY_MS;
+    const datesFail = async (step: () => Promise<unknown>): Promise<void> => {
+      const captureDatesFailed = logTracker(harness.logExporter, 'catalog.rule_deadlines.failed');
+      await expect(step()).rejects.toThrow();
+      expect(captureDatesFailed().attributes).toEqual({ ...ofDated, 'error.type': '22012' });
+    };
+    await datesFail(() => loopAt(broke, failingPool));
+    let loopSteps = 0;
+    while ((await loopAt(broke)).outcome !== 'idle') {
+      loopSteps += 1;
+      expect(loopSteps, 'the loop ends').toBeLessThan(50);
+    }
+
+    const captureDates = RULE_DATE_OPERATIONS.map(
+      (operation) =>
+        [operation, spanTracker(harness.spanExporter, `catalog.${operation}`)] as const,
+    );
+    const asker = { context: ctx(dated.tenantId, { type: 'user', id: 'asker' }) };
+    const decider = { context: ctx(dated.tenantId, { type: 'user', id: 'decider' }) };
+    const production = { blueprint: 'service', scorecard: 'production' };
+    const until = new Date(Date.now() + 60 * DAY_MS).toISOString();
+    const askFor = (entity: string) =>
+      client.ruleExceptions.ask(
+        { ...production, entity, rule: 'has-owner', reason: 'Smoke-reason-marker', until },
+        asker,
+      );
+    const { id: withdrawn } = await askFor('api');
+    await client.ruleExceptions.withdraw({ exception: withdrawn }, asker);
+    const { id: rejected } = await askFor('api');
+    await client.ruleExceptions.reject({ exception: rejected }, decider);
+    const { id: approved } = await askFor('api');
+    await client.ruleExceptions.approve({ exception: approved }, decider);
+    await client.ruleExceptions.list(production, decider);
+    await client.ruleExceptions.waiting({}, decider);
+    await client.ruleDeadlines.list(production, decider);
+    await client.ruleDeadlines.ofEntity({ blueprint: 'service', entity: 'api' }, decider);
+    await client.ruleExceptions.revoke({ exception: approved }, decider);
+    for (const [operation, capture] of captureDates) {
+      const { attributes, status } = capture();
+      expect(status.code, operation).not.toBe(2 /* SpanStatusCode.ERROR */);
+      expect(attributes['tayzu.catalog.operation']).toBe(operation);
+      expect(attributes['tayzu.catalog.blueprint.identifier'], operation).toBe(
+        operation === 'rule_exception.waiting' ? undefined : 'service',
+      );
+      expect(attributes['tayzu.catalog.scorecard.identifier'], operation).toBe(
+        ['rule_exception.waiting', 'rule_deadline.ofEntity'].includes(operation)
+          ? undefined
+          : 'production',
+      );
+      expectOnlyDeclaredAttributes(capture());
+    }
+
+    // Both services are at the same point: two reminders, and two ends.
+    const { pool: noEvents } = observedPool(world.app, {
+      statement: ({ text }, connection) =>
+        /insert into "?catalog_change_event/i.test(text)
+          ? connection.query('select 1 / 0')
+          : undefined,
+    });
+    await datesFail(() => noticesAt(broke + 23 * DAY_MS, noEvents));
+    const captureNotices = spanTracker(harness.spanExporter, 'catalog.rule_deadlines.turn');
+    expect(await noticesAt(broke + 23 * DAY_MS)).toEqual({ outcome: 'told', told: 2 });
+    expect(captureNotices().attributes).toEqual({
+      ...ofDated,
+      'tayzu.catalog.rule_deadlines.count': 2,
+    });
+    expect(await noticesAt(broke + 30 * DAY_MS)).toEqual({ outcome: 'told', told: 2 });
+    for (const name of ['catalog.rule_deadlines.refresh', 'catalog.rule_deadlines.turn']) {
+      const datedSteps = finishedSpans(harness.spanExporter, name);
+      expect(datedSteps[0]?.attributes, name).toEqual({ ...ofDated, 'error.type': '22012' });
+      expect(datedSteps[0]?.status, name).toEqual({ code: 2 /* SpanStatusCode.ERROR */ });
+      expect(datedSteps.at(-1)?.status.code, name).not.toBe(2 /* SpanStatusCode.ERROR */);
+      for (const span of datedSteps) expectOnlyDeclaredAttributes(span);
+    }
+
+    // ---------------------------------------------------------------
     // The calculations (011 task 4.5): a step with a value that is good, one that fails and one that
     // is too large, one that never ends, a step that fails, and one with nothing to do, which is the
     // last span.
@@ -1991,6 +2114,60 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ['deleted', 'standard', undefined, 2, undefined],
     ]);
 
+    // 057 design D5: every action on an exception, with who asked, and never why. Nothing else has
+    // these attributes.
+    const EXCEPTION = 'tayzu.catalog.rule_exception';
+    const ofExceptions = audits.filter((record) => kindOf(record) === 'rule_exception');
+    expect(
+      ofExceptions.map(({ attributes }) => [
+        attributes['tayzu.catalog.resource.identifier'],
+        attributes[`${EXCEPTION}.state`],
+        attributes['tayzu.actor.id'],
+      ]),
+    ).toEqual([
+      [withdrawn, 'waiting', 'asker'],
+      [withdrawn, 'withdrawn', 'asker'],
+      [rejected, 'waiting', 'asker'],
+      [rejected, 'rejected', 'decider'],
+      [approved, 'waiting', 'asker'],
+      [approved, 'approved', 'decider'],
+      [approved, 'revoked', 'decider'],
+    ]);
+    for (const { attributes } of ofExceptions) {
+      expect(attributes).toMatchObject({
+        ...ofDated,
+        [`${EXCEPTION}.until`]: until,
+        [`${EXCEPTION}.entity.id`]: expect.any(String) as string,
+        [`${EXCEPTION}.scorecard.id`]: expect.any(String) as string,
+        [`${EXCEPTION}.asked_by.type`]: 'user',
+        [`${EXCEPTION}.asked_by.id`]: 'asker',
+      });
+    }
+    for (const record of audits) {
+      if (kindOf(record) === 'rule_exception') continue;
+      const keys = Object.keys(record.attributes).filter((key) => key.startsWith(EXCEPTION));
+      expect(keys, JSON.stringify(kindOf(record))).toEqual([]);
+    }
+    expect(exportedTelemetry(harness)).not.toContain('Smoke-reason-marker');
+
+    // 057 design, Observability contract.
+    const byValue = (metric: string, key: string) => {
+      const counted: Record<string, number> = {};
+      for (const { attributes, value } of sumDataPoints(harness.metricExporter, metric)) {
+        expect(Object.keys(attributes), metric).toEqual([key]);
+        const name = String(attributes[key]);
+        counted[name] = (counted[name] ?? 0) + value;
+      }
+      return counted;
+    };
+    expect(
+      byValue('tayzu.catalog.rule_exceptions', 'tayzu.catalog.rule_exceptions.outcome'),
+    ).toEqual({ requested: 3, withdrawn: 1, rejected: 1, approved: 1, revoked: 1 });
+    expect(byValue('tayzu.catalog.rule_deadlines', 'tayzu.catalog.rule_deadlines.notice')).toEqual({
+      reminder: 2,
+      due: 2,
+    });
+
     // 013 design, Observability contract: one rule was broken and passed again.
     const changePoints = sumDataPoints(harness.metricExporter, 'tayzu.catalog.rule_result.changes');
     for (const result of ['passed', 'not_passed']) {
@@ -2182,6 +2359,19 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
         `expected a tayzu.catalog.operation.duration data point for a successful ${operation}`,
       ).toBe(true);
     }
+
+    // 057 design, Observability contract: and the nine of the dates and the exceptions.
+    const successfulDateOperations = allMetricDataPointAttributes(
+      harness.metricExporter,
+      'tayzu.catalog.operation.duration',
+    )
+      .filter(
+        (attributes) =>
+          attributes['tayzu.tenant.id'] === dated.tenantId &&
+          attributes['tayzu.catalog.outcome'] === 'success',
+      )
+      .map((attributes) => attributes['tayzu.catalog.operation']);
+    expect(successfulDateOperations).toEqual(expect.arrayContaining([...RULE_DATE_OPERATIONS]));
 
     // 053 design, Observability contract: and the five of teams.
     const successfulTeamOperations = allMetricDataPointAttributes(

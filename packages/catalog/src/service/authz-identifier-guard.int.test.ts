@@ -871,6 +871,25 @@ describe('the guard covers the layout, the saved view and the appearance (047 ta
     }
   });
 
+  it('scorecard_exception: only a UUID passes, anything else becomes `_`, and its attributes are guarded (057 design D5)', () => {
+    const guarded = (id: string) =>
+      guardCheckResource(RESOURCE_KINDS.scorecardException, id, {
+        blueprintId: 'q32 <x>!',
+        isAsker: false,
+        deciderType: 'user',
+      });
+
+    for (const id of [VIEW_ID, PLACEHOLDER]) expect(guarded(id).id).toBe(id);
+    for (const id of ['', 'readiness', `${VIEW_ID}\n`, VIEW_ID.slice(0, -1), `x${VIEW_ID}`]) {
+      expect(guarded(id).id, JSON.stringify(id)).toBe(PLACEHOLDER);
+    }
+    expect({ ...guarded(VIEW_ID).attributes }).toEqual({
+      blueprintId: PLACEHOLDER,
+      isAsker: false,
+      deciderType: 'user',
+    });
+  });
+
   it('organization_appearance: only the literal `appearance` passes, anything else becomes `_`', () => {
     const guardedId = (id: string): string =>
       guardCheckResource(RESOURCE_KINDS.organizationAppearance, id, undefined).id;

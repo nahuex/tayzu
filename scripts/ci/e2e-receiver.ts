@@ -15,8 +15,10 @@ import { createServer as createTlsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
+import { createPool, withTenantTransaction } from '../../packages/db/src/index.js';
 import {
   type JobReport,
+  type PastDays,
   type ReceivedRequest,
   RECEIVER_STATE_FILE,
   type ReceiverState,
@@ -53,12 +55,34 @@ async function report({ url, token, report: content }: JobReport): Promise<objec
   return { status };
 }
 
+/** The dates of the rules of an entity go back, and the worker finds them as if the time had passed. */
+async function letDaysPass({ tenantId, entity, days }: PastDays): Promise<object> {
+  // Of the API: `tayzu_app`, which sees one organization.
+  const pool = createPool(process.env['DATABASE_URL'] ?? '');
+  try {
+    const { rowCount } = await withTenantTransaction(pool, { tenantId }, (client) =>
+      client.query(
+        `update catalog_rule_deadline d
+         set since = d.since - $3 * interval '1 day', due_at = d.due_at - $3 * interval '1 day',
+           notice_at = d.notice_at - $3 * interval '1 day'
+         from catalog_entity e
+         where e.tenant_id = $1 and e.identifier = $2 and d.tenant_id = $1 and d.entity_id = e.id`,
+        [tenantId, entity, days],
+      ),
+    );
+    return { moved: rowCount };
+  } finally {
+    await pool.end();
+  }
+}
+
 /** The answer to an operation, or `undefined` when there is none at that path. */
 async function operate(path: string, body: unknown): Promise<object | undefined> {
   if (path === '/received') {
     const { path: wanted } = body as { readonly path: string };
     return received.filter((request) => request.path === wanted);
   }
+  if (path === '/past-days') return letDaysPass(body as PastDays);
   return path === '/report' ? report(body as JobReport) : undefined;
 }
 

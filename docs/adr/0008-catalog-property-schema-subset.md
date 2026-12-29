@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-09-27
 - **Change**: [`001-catalog-core`](../../openspec/changes/archive/2026-09-28-001-catalog-core/design.md) (design D6)
-- **Amended**: 2026-12-29, by [`060-catalog-timer-and-page-properties`](../../openspec/changes/060-catalog-timer-and-page-properties/design.md)
+- **Amended**: 2026-12-29, by [`060-catalog-timer-and-page-properties`](../../openspec/changes/archive/2026-12-29-060-catalog-timer-and-page-properties/design.md)
   (see [Amendment](#amendment-2026-12-29))
 
 ## Context

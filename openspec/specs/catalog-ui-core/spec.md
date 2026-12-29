@@ -93,7 +93,10 @@ and a `Permissions-Policy` that disables camera, microphone, geolocation, paymen
 The policy MUST name the app's own same-origin violation report endpoint, through both
 `report-uri` and `report-to`, and every response MUST carry a `Reporting-Endpoints` header
 that maps the `report-to` name to that same-origin path; no report MUST go to another origin.
-The web app MUST load no script, style, font or image from another origin. Only the
+The web app MUST load no script, style, font or image from another origin. The installation MAY
+name sites whose pages can be shown inside of an entity: then `frame-src` MUST have exactly those
+names, with `https`, and `Cross-Origin-Embedder-Policy` is left out. Without them, no frame is
+allowed. Only the
 development server MAY use a looser policy, and a production build MUST NOT carry it.
 
 #### Scenario: The app page carries the policy
@@ -117,6 +120,18 @@ development server MAY use a looser policy, and a production build MUST NOT carr
 
 - **WHEN** a client requests `GET /` and `GET /v1/blueprints`
 - **THEN** both policies carry `report-uri /v1/csp-reports` and `report-to` with the endpoint name of the `Reporting-Endpoints` header, which names the path `/v1/csp-reports` on the app's own origin
+
+#### Scenario: The sites of the installation
+
+- **GIVEN** an installation that names one site
+- **WHEN** a browser requests `GET /`
+- **THEN** `frame-src` has that site and no other one, and the rest of the policy is the same
+
+#### Scenario: No sites
+
+- **GIVEN** an installation that names no site
+- **WHEN** a browser requests `GET /`
+- **THEN** `frame-src` is `'none'`, and `Cross-Origin-Embedder-Policy` is `require-corp`
 
 ### Requirement: The UI never carries the tenant, the cookie or tenant free text outside the page
 
@@ -960,3 +975,42 @@ blueprint points at SHALL stay, and the app SHALL say why.
 
 - **WHEN** they confirm the deletion of a blueprint with entities
 - **THEN** it is not deleted, and the page says that it has entities, with a link to them
+
+### Requirement: Pages inside of an entity
+
+A property that is a page MUST have its own tab on the page of the entity when it has a value. A page of another site MUST
+be shown only when the installation names that site, and always with a link to it.
+
+#### Scenario: A runbook
+
+- **GIVEN** a service with a Markdown of 50,000 characters
+- **WHEN** somebody opens its tab
+- **THEN** they read all of it, with no HTML and no image from others
+
+#### Scenario: The description of an API
+
+- **GIVEN** an API with its OpenAPI description
+- **WHEN** somebody opens its tab
+- **THEN** they see its operations, what each one needs and what it answers, and no request goes to another site
+
+#### Scenario: A site that is not in the list
+
+- **GIVEN** a service with a page of a site that the installation does not name
+- **WHEN** somebody opens its tab
+- **THEN** the tab has a link to it and says why it is not shown
+
+#### Scenario: An address that only looks as one of the list
+
+- **GIVEN** an installation that names `good.example`
+- **WHEN** the value is `https://good.example@bad.example`
+- **THEN** it is not shown, and the link says `bad.example`
+
+### Requirement: A timer says how much is left
+
+The app MUST show how long a timer has, or that it ended, together with its date.
+
+#### Scenario: A timer that ended
+
+- **GIVEN** an access whose timer ended yesterday
+- **WHEN** somebody opens it
+- **THEN** it says that it ended, and when

@@ -46,6 +46,8 @@ const INTERVALS = {
   resultsMs: NEVER_MS,
   calculationsMs: NEVER_MS,
   timersMs: NEVER_MS,
+  deadlinesMs: NEVER_MS,
+  noticesMs: NEVER_MS,
   conclusionsMs: NEVER_MS,
   logsMs: NEVER_MS,
   cleanMs: NEVER_MS,
@@ -57,6 +59,8 @@ const NO_TRIGGERS: WorkerOptions['triggers'] = {
   refreshResults: () => Promise.resolve(false),
   refreshCalculations: () => Promise.resolve(false),
   endTimers: () => Promise.resolve(false),
+  refreshDeadlines: () => Promise.resolve(false),
+  tellDeadlines: () => Promise.resolve(false),
 };
 /** Nothing follows the end of a run. */
 const NO_CONCLUSIONS: WorkerOptions['conclusions'] = {
@@ -306,13 +310,23 @@ describe('5.2 stopping the worker', () => {
 
 describe('10.1, 10.2 the triggers and the cleaning', () => {
   type Loops =
-    'events' | 'schedules' | 'results' | 'calculations' | 'timers' | 'conclusions' | 'clean';
+    | 'events'
+    | 'schedules'
+    | 'results'
+    | 'calculations'
+    | 'timers'
+    | 'deadlines'
+    | 'notices'
+    | 'conclusions'
+    | 'clean';
   const LOOPS: readonly Loops[] = [
     'events',
     'schedules',
     'results',
     'calculations',
     'timers',
+    'deadlines',
+    'notices',
     'conclusions',
     'clean',
   ];
@@ -322,6 +336,8 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     results: 'resultsMs',
     calculations: 'calculationsMs',
     timers: 'timersMs',
+    deadlines: 'deadlinesMs',
+    notices: 'noticesMs',
     conclusions: 'conclusionsMs',
     clean: 'cleanMs',
   } as const;
@@ -346,6 +362,14 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         },
         endTimers: async () => {
           await turns.timers?.();
+          return false;
+        },
+        refreshDeadlines: async () => {
+          await turns.deadlines?.();
+          return false;
+        },
+        tellDeadlines: async () => {
+          await turns.notices?.();
           return false;
         },
       },
@@ -377,6 +401,8 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         results: turnOf('results'),
         calculations: turnOf('calculations'),
         timers: turnOf('timers'),
+        deadlines: turnOf('deadlines'),
+        notices: turnOf('notices'),
         conclusions: turnOf('conclusions'),
         clean: turnOf('clean'),
       }),
@@ -423,18 +449,21 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     });
   });
 
-  it.each(['refreshResults', 'refreshCalculations', 'endTimers'] as const)(
-    'looks again at once while there can be more of %s',
-    async (turn) => {
-      const answers = [true, true, false];
-      const refresh = vi.fn(() => Promise.resolve(answers.shift() ?? false));
-      await startWorker(fakeExecutors(), { triggers: { ...NO_TRIGGERS, [turn]: refresh } });
+  it.each([
+    'refreshResults',
+    'refreshCalculations',
+    'endTimers',
+    'refreshDeadlines',
+    'tellDeadlines',
+  ] as const)('looks again at once while there can be more of %s', async (turn) => {
+    const answers = [true, true, false];
+    const refresh = vi.fn(() => Promise.resolve(answers.shift() ?? false));
+    await startWorker(fakeExecutors(), { triggers: { ...NO_TRIGGERS, [turn]: refresh } });
 
-      await eventually(() => {
-        expect(refresh).toHaveBeenCalledTimes(3);
-      });
-    },
-  );
+    await eventually(() => {
+      expect(refresh).toHaveBeenCalledTimes(3);
+    });
+  });
 
   it('results of rules that take long do not hold back the changes of the catalog', async () => {
     const slow = gate();
@@ -483,6 +512,14 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         report(error);
         return Promise.resolve(false);
       },
+      refreshDeadlines: ({ onError: report }) => {
+        report(error);
+        return Promise.resolve(false);
+      },
+      tellDeadlines: ({ onError: report }) => {
+        report(error);
+        return Promise.resolve(false);
+      },
     };
     const conclusions: WorkerOptions['conclusions'] = {
       ...NO_CONCLUSIONS,
@@ -494,7 +531,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     await startWorker(fakeExecutors(), { triggers, conclusions, onError });
 
     await eventually(() => {
-      expect(onError.mock.calls).toEqual(Array(6).fill([error]));
+      expect(onError.mock.calls).toEqual(Array(8).fill([error]));
     });
   });
 
@@ -595,16 +632,24 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
           await untilStopped(round);
           return false;
         },
+        refreshDeadlines: async (round) => {
+          await untilStopped(round);
+          return false;
+        },
+        tellDeadlines: async (round) => {
+          await untilStopped(round);
+          return false;
+        },
       },
       conclusions: { ...NO_CONCLUSIONS, round: untilStopped },
     });
     await eventually(() => {
-      expect(signals).toHaveLength(6);
+      expect(signals).toHaveLength(8);
     });
 
     // It would never end without them.
     await stop();
 
-    expect(signals.map(({ aborted }) => aborted)).toEqual(Array(6).fill(true));
+    expect(signals.map(({ aborted }) => aborted)).toEqual(Array(8).fill(true));
   });
 });

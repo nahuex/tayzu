@@ -21,7 +21,9 @@
     "new": "New scorecard",
     "empty": "There are no scorecards yet.",
     "rules_one": "{{count}} rule",
-    "rules_other": "{{count}} rules"
+    "rules_other": "{{count}} rules",
+    "waiting_one": "{{count}} exception waits for you",
+    "waiting_other": "{{count}} exceptions wait for you"
   },
   "summary": {
     "levels": "Levels",
@@ -60,7 +62,8 @@
       "conflict": "Someone else changed this scorecard while you were editing. Your changes were not saved. Loading the saved version replaces what you wrote.",
       "limit": "This is over a limit: a blueprint can have 10 scorecards, and a scorecard 10 levels and 30 rules.",
       "taken": "This blueprint already has a scorecard with this identifier."
-    }
+    },
+    "deadline": "To give a rule a deadline, add this to it: {{example}}. The days start when an entity stops passing it."
   },
   "delete": {
     "open": "Delete",
@@ -94,6 +97,72 @@
       "full": "The blueprint \"{{blueprint}}\" would have more than 10 scorecards.",
       "taken": "There is already a group with this identifier.",
       "takenScorecard": "The blueprint \"{{blueprint}}\" already has a scorecard \"{{scorecard}}\" that is not of this group."
+    }
+  },
+  "deadline": {
+    "title": "Deadlines",
+    "show": "Show only",
+    "only": {
+      "late": "What is late",
+      "mine": "The entities of my teams"
+    },
+    "left": "Due {{when}}",
+    "leftNow": "Due in less than a minute",
+    "late": "Late: it was due {{when}}",
+    "lateNow": "Late: it was due just now",
+    "none": "Nothing has to be repaired before a date.",
+    "noneFound": "There is nothing like this.",
+    "error": "The deadlines could not be loaded. Try again later."
+  },
+  "exception": {
+    "title": "Exceptions",
+    "description": "More time for one rule of one entity. An administrator or a moderator decides, and never who asked for it. The level does not change.",
+    "none": "Nobody asked for one yet.",
+    "state": {
+      "waiting": "An exception waits for an answer, until",
+      "approved": "With an exception until",
+      "rejected": "The exception was refused. It was until",
+      "withdrawn": "The exception was withdrawn. It was until",
+      "revoked": "The exception was taken back. It was until",
+      "ended": "The exception is over. It was until"
+    },
+    "askedBy": "Asked by {{name}}",
+    "askedFor": "Asked by {{name}} for {{person}}",
+    "decidedBy": "Decided by {{name}}",
+    "gone": "somebody who is not here any more",
+    "program": "a program",
+    "unknownPerson": "A program asked for it. Tayzu does not know who is behind.",
+    "approve": "Approve",
+    "reject": "Refuse",
+    "revoke": "Take back",
+    "withdraw": "Withdraw",
+    "confirm": {
+      "title": "Take back this exception?",
+      "description": "The rule has its own date again. If it already passed, it is late now."
+    },
+    "ask": {
+      "open": "Ask for an exception",
+      "openFor": "Ask for an exception: {{title}}",
+      "title": "Exception for {{title}}",
+      "description": "It gives more time. An administrator or a moderator decides, and it cannot be you.",
+      "reason": "Why",
+      "until": "Until when",
+      "untilHint": "After {{date}}, and at most 365 days from now.",
+      "send": "Ask",
+      "invalid": {
+        "reason": "Say why, in up to 1,000 characters.",
+        "until": "Choose a date after the one that the rule has, at most 365 days from now."
+      },
+      "error": {
+        "passed": "This rule has no date to change now. Reload the page.",
+        "taken": "Somebody already asked for an exception of this rule.",
+        "limit": "Too many exceptions wait for an answer. Try again when some of them have one."
+      }
+    },
+    "error": {
+      "load": "The exceptions could not be loaded. Try again later.",
+      "server": "It could not be saved. Try again later.",
+      "closed": "It does not wait for this any more: somebody decided first, or it ended."
     }
   },
   "error": {

@@ -54,6 +54,8 @@ import {
   createLayoutService,
   createQueryPlaces,
   createSavedViewService,
+  createRuleDeadlineService,
+  createRuleExceptionService,
   createScorecardGroupService,
   createScorecardService,
   createTeamService,
@@ -690,10 +692,12 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
   });
 
   const { memberNames } = createAuthRepository(options.authPool);
+  const readNames = ({ tenantId }: { readonly tenantId: string }, ids: readonly string[]) =>
+    memberNames(tenantId, ids);
   const workflows = createWorkflowsHost({
     pool: appPool,
     authz,
-    readNames: ({ tenantId }, ids) => memberNames(tenantId, ids),
+    readNames,
     keys: options.workflows?.keys,
   });
 
@@ -709,6 +713,8 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       views: createSavedViewService({ pool: appPool, authz }),
       appearance: createAppearanceService({ pool: appPool, authz }),
       scorecards: createScorecardService({ pool: appPool, authz, places: searchPlaces }),
+      ruleDeadlines: createRuleDeadlineService({ pool: appPool, authz, readNames }),
+      ruleExceptions: createRuleExceptionService({ pool: appPool, authz, readNames }),
       scorecardGroups: createScorecardGroupService({ pool: appPool, authz }),
       teams: createTeamService({ pool: appPool, authz }),
     }),

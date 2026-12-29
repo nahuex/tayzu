@@ -1,0 +1,83 @@
+# Resource kind `scorecard_exception` (057 design D5, task 4.1): more time for
+# one rule of one entity. Attributes, facts of the service with no personal data:
+# - `tenantId` and `blueprintId`, the blueprint of the scorecard: every action;
+# - `isAsker`: boolean, the caller asked for it or it was asked for them: every
+#   action but `list`;
+# - `deciderType`: the type of the actor, for `approve`, `reject` and `revoke`.
+#   Only `user`, a person, decides. The principal has no type in Cerbos, so it
+#   comes here, as `responderType` in workflow_input.yaml.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. An admin, or a
+# member who moderates that blueprint, lists and decides; nobody decides what
+# they asked for, admins included. Who asked withdraws it, whatever their type.
+# Every attribute is guarded, so an absent or malformed one allows nothing. The
+# workers (roles `integration` and `workflow`) are not members and have nothing.
+# To see those of an entity and to ask are `view` and `update` of
+# `catalog_entity`. Any other action stays denied by default.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: scorecard_exception
+  version: default
+  importDerivedRoles:
+    - same_tenant
+    - moderates_blueprint
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+
+    - actions: [list]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"admin" in P.roles'
+              - expr: has(R.attr.blueprintId) && type(R.attr.blueprintId) == string
+    # The derived role repeats the tenant check and needs `blueprintId`. It
+    # accepts any role, so `member` is required here to keep the workers out.
+    - actions: [list]
+      effect: EFFECT_ALLOW
+      derivedRoles: [moderates_blueprint]
+      condition:
+        match:
+          expr: '"member" in P.roles'
+
+    # A person that did not ask for it.
+    - actions: [approve, reject, revoke]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"admin" in P.roles'
+              - expr: has(R.attr.blueprintId) && type(R.attr.blueprintId) == string
+              - expr: has(R.attr.deciderType) && R.attr.deciderType == "user"
+              - expr: has(R.attr.isAsker) && R.attr.isAsker == false
+    - actions: [approve, reject, revoke]
+      effect: EFFECT_ALLOW
+      derivedRoles: [moderates_blueprint]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.deciderType) && R.attr.deciderType == "user"
+              - expr: has(R.attr.isAsker) && R.attr.isAsker == false
+
+    - actions: [withdraw]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"admin" in P.roles || "member" in P.roles'
+              - expr: has(R.attr.blueprintId) && type(R.attr.blueprintId) == string
+              - expr: has(R.attr.isAsker) && R.attr.isAsker == true

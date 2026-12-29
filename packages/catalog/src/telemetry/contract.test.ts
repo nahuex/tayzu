@@ -358,6 +358,43 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
     conditionalAttributes: ['tayzu.catalog.scorecard.rule.count', 'tayzu.catalog.result.count'],
   },
+  // 057-scorecard-deadlines design, D6 and Observability contract.
+  {
+    name: 'catalog.rule_deadline.ofEntity',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  ...[
+    'rule_deadline.list',
+    'rule_exception.ask',
+    'rule_exception.list',
+    'rule_exception.withdraw',
+    'rule_exception.approve',
+    'rule_exception.reject',
+    'rule_exception.revoke',
+  ].map((operation): SpanContract => ({
+    name: `catalog.${operation}`,
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  })),
+  {
+    name: 'catalog.rule_exception.waiting',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  // The loop that keeps the dates, and the turn of their notices.
+  ...['refresh', 'turn'].map((step): SpanContract => ({
+    name: `catalog.rule_deadlines.${step}`,
+    kind: 'child',
+    requiredAttributes: ['tayzu.tenant.id'],
+    conditionalAttributes: ['tayzu.catalog.rule_deadlines.count', 'error.type'],
+  })),
   // 013-scorecards-integrations-and-groups design, Observability contract.
   ...['list', 'get', 'create', 'update', 'delete'].map((action): SpanContract => ({
     name: `catalog.scorecard_group.${action}`,
@@ -527,6 +564,26 @@ const DESIGN_METRICS: readonly MetricContract[] = [
     unit: 's',
     attributes: [],
   },
+  // 057 design, Observability contract: `reminder` or `due`.
+  {
+    name: 'tayzu.catalog.rule_deadlines',
+    instrumentType: 'counter',
+    unit: '{notice}',
+    attributes: ['tayzu.catalog.rule_deadlines.notice'],
+  },
+  {
+    name: 'tayzu.catalog.rule_deadlines.lag',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
+  // `requested`, `approved`, `rejected`, `withdrawn` or `revoked`.
+  {
+    name: 'tayzu.catalog.rule_exceptions',
+    instrumentType: 'counter',
+    unit: '{exception}',
+    attributes: ['tayzu.catalog.rule_exceptions.outcome'],
+  },
 ];
 
 /** Design.md, "Observability contract" -> Log events table, transcribed verbatim. */
@@ -548,6 +605,13 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.change_event.seq',
       // 047 design D9: present only for a `saved_view`.
       'tayzu.catalog.view.visibility',
+      // 057 design D5: present only for a `rule_exception`. Its reason is not here.
+      'tayzu.catalog.rule_exception.state',
+      'tayzu.catalog.rule_exception.until',
+      'tayzu.catalog.rule_exception.entity.id',
+      'tayzu.catalog.rule_exception.scorecard.id',
+      'tayzu.catalog.rule_exception.asked_by.type',
+      'tayzu.catalog.rule_exception.asked_by.id',
     ],
   },
   {
@@ -598,6 +662,12 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
   },
   {
     name: 'catalog.rule_result.failed',
+    severity: 'ERROR',
+    attributes: ['tayzu.tenant.id', 'error.type'],
+  },
+  // 057 design, Observability contract: a step of the loop or of the notices.
+  {
+    name: 'catalog.rule_deadlines.failed',
     severity: 'ERROR',
     attributes: ['tayzu.tenant.id', 'error.type'],
   },
@@ -668,7 +738,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 51 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed and catalog.calculations.turn, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh, 060 catalog.timers.turn), no more and no fewer', () => {
+    it('declares exactly the 62 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed and catalog.calculations.turn, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh, 060 catalog.timers.turn, 057 the nine of the dates and the exceptions and the two of catalog.rule_deadlines), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );
@@ -691,7 +761,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Metrics', () => {
-    it('declares exactly the 14 metrics design.md names (005 adds tayzu.catalog.query.refusals, 013 the two of tayzu.catalog.rule_result, 011 the two of tayzu.catalog.calculations, 060 the two of tayzu.catalog.timers), no more and no fewer', () => {
+    it('declares exactly the 17 metrics design.md names (005 adds tayzu.catalog.query.refusals, 013 the two of tayzu.catalog.rule_result, 011 the two of tayzu.catalog.calculations, 060 the two of tayzu.catalog.timers, 057 the two of tayzu.catalog.rule_deadlines and tayzu.catalog.rule_exceptions), no more and no fewer', () => {
       expect(METRICS.map((metric) => metric.name).sort()).toEqual(
         DESIGN_METRICS.map((metric) => metric.name).sort(),
       );
@@ -719,7 +789,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Log events', () => {
-    it('declares exactly the 9 log events design.md names (013 adds the two of catalog.rule_result, 011 catalog.calculations_failed), no more and no fewer', () => {
+    it('declares exactly the 10 log events design.md names (013 adds the two of catalog.rule_result, 011 catalog.calculations_failed, 057 catalog.rule_deadlines.failed), no more and no fewer', () => {
       expect(LOG_EVENTS.map((event) => event.name).sort()).toEqual(
         DESIGN_LOG_EVENTS.map((event) => event.name).sort(),
       );

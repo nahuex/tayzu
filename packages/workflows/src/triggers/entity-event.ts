@@ -15,7 +15,7 @@ export interface EntityEvent {
     readonly blueprint: string;
     readonly identifier: string;
     readonly occurredAt: string;
-    /** Only of the end of a timer: which one. */
+    /** Only of the end of a timer, or of a date of a rule: which one. */
     readonly property?: string;
   };
   readonly diff: { readonly before: unknown; readonly after: unknown };
@@ -50,7 +50,7 @@ export function toEntityEvent(row: CatalogEventRow): EntityEvent {
 /** The result as Port shows it: an entity, with its rule in its properties (013 design D1). */
 function ofResult(row: ResultEventRow): EntityEvent {
   const { blueprint, identifier, occurredAt, snapshot, impacted } = row;
-  const { title, before, after, ...rule } = snapshot;
+  const { title, before, after, timer, ...rule } = snapshot;
   const { blueprint: of, entity, scorecard, rule: name, level } = rule;
   const result = (state: ResultEventRow['snapshot']['after']) => ({
     identifier,
@@ -62,8 +62,14 @@ function ofResult(row: ResultEventRow): EntityEvent {
     status: null,
   });
   return {
-    event: { type: TYPES.updated, blueprint, identifier, occurredAt: occurredAt.toISOString() },
-    diff: { before: result(before), after: result(after) },
+    event: {
+      type: timer === undefined ? TYPES.updated : TIMER_EVENT,
+      blueprint,
+      identifier,
+      occurredAt: occurredAt.toISOString(),
+      ...(timer !== undefined && { property: timer.property }),
+    },
+    diff: { before: before && result(before), after: result(after) },
     impactedEntity: entityOf(of, entity, impacted),
   };
 }
@@ -88,7 +94,7 @@ function ofEntity(row: EntityEventRow): EntityEvent {
   };
 }
 
-/** Whether a trigger is about it. Nothing of an entity changes when a timer ends. */
+/** Whether a trigger is about it. Nothing changes when a timer ends or a date of a rule comes. */
 export function isAbout(
   { event }: EntityEvent,
   { type, propertyIdentifier }: EventTriggerConfig['event'],

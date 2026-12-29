@@ -7,6 +7,8 @@ import type { Pool } from 'pg';
 
 import { createAppearanceService } from '../appearance.js';
 import { createLayoutService } from '../layouts.js';
+import { createRuleDeadlineService } from '../rule-deadline-reads.js';
+import { createRuleExceptionService } from '../rule-exceptions.js';
 import { createSavedViewService } from '../saved-views.js';
 import { createScorecardGroupService } from '../scorecard-groups.js';
 import { createScorecardService } from '../scorecards.js';
@@ -22,6 +24,8 @@ export function customizationServices(options: {
     appearance: createAppearanceService(options),
     teams: createTeamService(options),
     scorecards: createScorecardService(options),
+    ruleDeadlines: createRuleDeadlineService(options),
+    ruleExceptions: createRuleExceptionService(options),
     scorecardGroups: createScorecardGroupService(options),
   };
 }

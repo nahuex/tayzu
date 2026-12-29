@@ -86,3 +86,5 @@ export { decodeCursor, encodeCursor, invalidCursor, UUID_PATTERN } from './domai
 export { readBlueprintIdentifiers } from './persistence/blueprints-repository.js';
 export { pgErrorInfo, UNIQUE_VIOLATION_SQLSTATE } from './persistence/db-errors.js';
 export { readEntityIds, type ReadEntityIdsParams } from './persistence/entities-repository.js';
+export { createRuleDeadlines, type RuleDeadlines } from './service/rule-deadlines.js';
+export { createRuleNotices, type RuleNotices } from './service/rule-notices.js';

@@ -5,6 +5,9 @@
  * Every answer goes through the contract, so it cannot drift. It keeps the versions as the API
  * does. It computes no level: a test gives what an entity has (`ofEntity`) and the numbers of a
  * scorecard (`summary`).
+ *
+ * It also has the deadlines of the rules and their exceptions (057 design D6). With no options nothing
+ * has a date, nobody may ask for an exception and none waits. Who may decide is what a test gives.
  */
 import { catalogContract, type CatalogContractClient } from '@tayzu/catalog/contract';
 
@@ -18,6 +21,17 @@ export type ScorecardDetail = Awaited<ReturnType<Scorecards['get']>>;
 export type SummaryFixture = Awaited<ReturnType<Scorecards['summary']>>;
 export type EntityScorecard = Awaited<ReturnType<Scorecards['ofEntity']>>['items'][number];
 export type ScorecardFixture = Omit<ScorecardDetail, 'canUpdate'>;
+
+type Deadlines = CatalogContractClient['ruleDeadlines'];
+type Exceptions = CatalogContractClient['ruleExceptions'];
+/** The date of a rule of `payments`, and its exception. */
+export type EntityDeadline = Awaited<ReturnType<Deadlines['ofEntity']>>['items'][number];
+export type RuleException = NonNullable<EntityDeadline['exception']>;
+/** A row of "Deadlines" in the page of a scorecard. */
+export type ListedDeadline = Awaited<ReturnType<Deadlines['list']>>['items'][number];
+/** One of "Exceptions" in the page of a scorecard. */
+export type ListedException = Awaited<ReturnType<Exceptions['list']>>['items'][number];
+type Waiting = Awaited<ReturnType<Exceptions['waiting']>>['items'];
 
 export interface Failure {
   readonly status: number;
@@ -47,7 +61,24 @@ export const ROUTES = {
   delete: 'DELETE /v1/blueprints/service/scorecards/production-readiness',
   summary: 'GET /v1/blueprints/service/scorecards/production-readiness/summary',
   ofEntity: 'GET /v1/blueprints/service/entities/payments/scorecards',
+  entityDeadlines: 'GET /v1/blueprints/service/entities/payments/deadlines',
+  deadlines: 'GET /v1/blueprints/service/scorecards/production-readiness/deadlines',
+  exceptions: 'GET /v1/blueprints/service/scorecards/production-readiness/exceptions',
+  waiting: 'GET /v1/exceptions/waiting',
+  ask: 'POST /v1/blueprints/service/entities/payments/exceptions',
 } as const;
+
+const DECISIONS = {
+  withdraw: 'withdrawn',
+  approve: 'approved',
+  reject: 'rejected',
+  revoke: 'revoked',
+} as const;
+type Decision = keyof typeof DECISIONS;
+
+/** Where the exception `ex_1`, or `id`, is decided. */
+export const decisionRoute = (decision: Decision, id = 'ex_1'): string =>
+  `POST /v1/exceptions/${id}/${decision}`;
 
 export const LEVELS: ScorecardDetail['levels'] = [
   { title: 'Basic', color: 'paleBlue' },
@@ -121,6 +152,61 @@ export function entityScorecardFixture(change: Partial<EntityScorecard> = {}): E
   };
 }
 
+const DAY = 86_400_000;
+
+/** The moment `days` from now, as the API says it. An hour more, so no number of days changes. */
+export const inDays = (days: number): string =>
+  new Date(Date.now() + days * DAY + DAY / 24).toISOString();
+
+export const ANA = { type: 'user', id: 'u_2', name: 'Ana Ruiz' } as const;
+/** Who decided, and when: the API gives both. */
+export const decidedBy = (who: NonNullable<RuleException['decidedBy']>) => ({
+  decidedAt: TIME,
+  decidedBy: who,
+});
+const MIA = { type: 'user', id: 'u_1', name: 'Mia Moreno' } as const;
+
+/** One of Ana that waits, and that the caller may not decide. */
+export function exceptionFixture(change: Partial<RuleException> = {}): RuleException {
+  return {
+    id: 'ex_1',
+    rule: 'has-owner',
+    reason: 'The team is being formed',
+    until: inDays(60),
+    state: 'waiting',
+    askedAt: TIME,
+    askedBy: ANA,
+    isPersonKnown: true,
+    canDecide: false,
+    canWithdraw: false,
+    ...change,
+  };
+}
+
+export const PAYMENTS = { identifier: 'payments', title: 'Payments' } as const;
+
+export const listedException = (change: Partial<ListedException> = {}): ListedException => ({
+  ...exceptionFixture(),
+  entity: PAYMENTS,
+  ...change,
+});
+
+export const entityDeadline = (change: Partial<EntityDeadline> = {}): EntityDeadline => ({
+  scorecard: 'production-readiness',
+  rule: 'has-owner',
+  since: TIME,
+  dueAt: inDays(5),
+  ...change,
+});
+
+export const listedDeadline = (change: Partial<ListedDeadline> = {}): ListedDeadline => ({
+  entity: PAYMENTS,
+  rule: 'has-owner',
+  since: TIME,
+  dueAt: inDays(5),
+  ...change,
+});
+
 /** What the API answers for a part of what was sent. */
 export const refusedAt = (path: string): Failure => ({
   status: 400,
@@ -136,6 +222,8 @@ export const limited = (limit: string): Failure => ({
 
 export const NOT_FOUND: Failure = { status: 404, code: 'CATALOG_NOT_FOUND' };
 export const BROKEN: Failure = { status: 500, code: 'INTERNAL_SERVER_ERROR' };
+export const TAKEN: Failure = { status: 409, code: 'CATALOG_ALREADY_EXISTS' };
+export const CLOSED: Failure = { status: 409, code: 'RULE_EXCEPTION_CLOSED' };
 export const FORBIDDEN: Failure = { status: 403, code: 'AUTH_FORBIDDEN' };
 export const RATE_LIMITED: Failure = { status: 429, code: 'AUTH_RATE_LIMITED' };
 
@@ -155,6 +243,11 @@ const outputs = {
   summary: catalogContract.scorecards.summary['~orpc'].outputSchema,
   ofEntity: catalogContract.scorecards.ofEntity['~orpc'].outputSchema,
   levels: catalogContract.scorecards.levels['~orpc'].outputSchema,
+  entityDeadlines: catalogContract.ruleDeadlines.ofEntity['~orpc'].outputSchema,
+  deadlines: catalogContract.ruleDeadlines.list['~orpc'].outputSchema,
+  exceptions: catalogContract.ruleExceptions.list['~orpc'].outputSchema,
+  waiting: catalogContract.ruleExceptions.waiting['~orpc'].outputSchema,
+  exception: catalogContract.ruleExceptions.ask['~orpc'].outputSchema,
 } as const;
 
 /** An answer that the contract has. */
@@ -162,6 +255,114 @@ function answerAs(output: keyof typeof outputs, body: unknown): Response {
   const schema = outputs[output];
   if (schema === undefined) throw new Error(`The contract has no output for ${output}`);
   return answer(200, schema.parse(body));
+}
+
+export interface DeadlineOptions {
+  /** The dates and the exceptions of the rules of `payments`. */
+  readonly entityDeadlines?: readonly EntityDeadline[];
+  readonly canAsk?: boolean;
+  /** "Deadlines" of the scorecard, in the order of the API: the first to end at the top. */
+  readonly deadlines?: readonly ListedDeadline[];
+  /** The entities of the teams of the caller. */
+  readonly mine?: readonly string[];
+  readonly canListExceptions?: boolean;
+  readonly exceptions?: readonly ListedException[];
+  readonly waiting?: Waiting;
+}
+
+/** The dates of the rules, and what is asked and decided. */
+function createDeadlines(options: DeadlineOptions, pageCap: number) {
+  let ofEntity = [...(options.entityDeadlines ?? [])];
+  let deadlines = [...(options.deadlines ?? [])];
+  let exceptions = [...(options.exceptions ?? [])];
+
+  function page<Item>(items: readonly Item[], search: URLSearchParams) {
+    const from = Number(search.get('cursor') ?? 0);
+    const to = from + pageCap;
+    return { items: items.slice(from, to), ...(to < items.length && { cursor: String(to) }) };
+  }
+
+  function list(search: URLSearchParams): Response {
+    const found = deadlines.filter(
+      ({ entity, dueAt }) =>
+        (search.get('late') !== 'true' || Date.parse(dueAt) <= Date.now()) &&
+        (search.get('mine') !== 'true' || options.mine?.includes(entity.identifier) === true),
+    );
+    return answerAs('deadlines', {
+      ...page(found, search),
+      canListExceptions: options.canListExceptions ?? false,
+    });
+  }
+
+  function ask(body: Json): Response {
+    const { scorecard, rule, reason, until } = body as Readonly<Record<string, string>>;
+    const asked = exceptionFixture({
+      id: 'ex_new',
+      askedBy: MIA,
+      canWithdraw: true,
+      ...(rule !== undefined && { rule }),
+      ...(reason !== undefined && { reason }),
+      ...(until !== undefined && { until }),
+    });
+    ofEntity = ofEntity.map((item) =>
+      item.scorecard === scorecard && item.rule === rule ? { ...item, exception: asked } : item,
+    );
+    return answerAs('exception', { id: asked.id, state: asked.state });
+  }
+
+  function change(id: string, next: Partial<RuleException>): void {
+    ofEntity = ofEntity.map((item) =>
+      item.exception?.id === id ? { ...item, exception: { ...item.exception, ...next } } : item,
+    );
+    exceptions = exceptions.map((item) => (item.id === id ? { ...item, ...next } : item));
+  }
+
+  function decide(id: string, decision: Decision): Response {
+    const state = DECISIONS[decision];
+    change(id, {
+      state,
+      canWithdraw: false,
+      canDecide: decision === 'approve',
+      ...(decision !== 'withdraw' && decidedBy(MIA)),
+    });
+    const decided = exceptions.find((item) => item.id === id);
+    // The date becomes the later of its own and the end of the exception.
+    if (decision === 'approve' && decided !== undefined) {
+      const { entity, rule, until } = decided;
+      deadlines = deadlines.map((item) =>
+        item.entity.identifier === entity.identifier && item.rule === rule
+          ? { ...item, dueAt: until > item.dueAt ? until : item.dueAt }
+          : item,
+      );
+    }
+    return answerAs('exception', { id, state });
+  }
+
+  function respond(method: string, url: URL, body: Json): Response | undefined {
+    const { pathname, searchParams } = url;
+    switch (`${method} ${pathname}`) {
+      case ROUTES.entityDeadlines:
+        return answerAs('entityDeadlines', { items: ofEntity, canAsk: options.canAsk ?? false });
+      case ROUTES.deadlines:
+        return list(searchParams);
+      case ROUTES.exceptions:
+        return answerAs('exceptions', page(exceptions, searchParams));
+      case ROUTES.waiting:
+        return answerAs('waiting', { items: options.waiting ?? [] });
+      case ROUTES.ask:
+        return ask(body);
+      default: {
+        const match = /^\/v1\/exceptions\/([^/]+)\/(withdraw|approve|reject|revoke)$/.exec(
+          pathname,
+        );
+        const id = match?.[1];
+        if (method !== 'POST' || id === undefined) return undefined;
+        return decide(id, match?.[2] as Decision);
+      }
+    }
+  }
+
+  return { respond, change };
 }
 
 /** The properties of `service`, in the order of its schema. */
@@ -186,11 +387,12 @@ export function createScorecardsServer(
     readonly pageCap?: number;
     /** Answers before the rest, unless it gives `undefined`. */
     readonly first?: (method: string, url: URL, body: Json) => Response | undefined;
-  } = {},
+  } & DeadlineOptions = {},
 ) {
   const canWrite = options.canWrite ?? true;
   const pageCap = options.pageCap ?? 25;
   let scorecards = [...(options.scorecards ?? [scorecardFixture()])];
+  const ruleDates = createDeadlines(options, pageCap);
   const calls: ScorecardCall[] = [];
   const failures = new Map<string, Failure>();
   const held = new Map<string, Promise<void>>();
@@ -310,6 +512,7 @@ export function createScorecardsServer(
     if (failure !== undefined) return failed(failure);
     return (
       options.first?.(request.method, url, body ?? {}) ??
+      ruleDates.respond(request.method, url, body ?? {}) ??
       respond(request.method, url, body ?? {}) ??
       base.fetch(request)
     );
@@ -339,6 +542,8 @@ export function createScorecardsServer(
         release();
       };
     },
+    /** Someone else's change of the exception `id`. */
+    changeException: ruleDates.change,
     /** Someone else's change of the first scorecard. */
     change(next: Partial<ScorecardFixture>): void {
       scorecards = scorecards.map((item, index) =>

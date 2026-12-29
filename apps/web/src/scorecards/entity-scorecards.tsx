@@ -11,16 +11,29 @@ import { useApiClient } from '../api/api-client-context.js';
 import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
+import { entityDeadlinesQuery, type EntityDeadline } from './deadline-queries.js';
 import { LevelBadge } from './level-badge.js';
+import { RuleDeadline } from './rule-deadline.js';
 import { RuleResult } from './rule-result.js';
 import { entityScorecardsQuery, type EntityScorecard } from './scorecard-queries.js';
 
 type Rule = EntityScorecard['rules'][number];
 
+/** The dates of the rules of one scorecard, for one entity. */
+interface Deadlines {
+  readonly blueprint: string;
+  readonly entity: string;
+  readonly scorecard: string;
+  readonly items: readonly EntityDeadline[];
+  readonly canAsk: boolean;
+}
+
 function RuleGroup(props: {
   readonly title: string;
   readonly rules: readonly Rule[];
+  readonly deadlines: Deadlines;
 }): React.JSX.Element | null {
+  const { items, canAsk, ...where } = props.deadlines;
   const { t } = useTranslation('scorecards');
   const headingId = useId();
   if (props.rules.length === 0) return null;
@@ -30,26 +43,42 @@ function RuleGroup(props: {
         {props.title}
       </h3>
       <ul className="flex flex-col divide-y rounded-lg border">
-        {props.rules.map(({ identifier, title, description, result }) => (
-          <li key={identifier} className="flex flex-wrap items-start justify-between gap-2 p-3">
-            <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-              <span>{title}</span>
-              {description !== undefined && (
-                <span className="text-sm text-muted-foreground">{description}</span>
+        {props.rules.map(({ identifier, title, description, result }) => {
+          const deadline = items.find(({ rule }) => rule === identifier);
+          return (
+            <li key={identifier} className="flex flex-wrap items-start justify-between gap-2 p-3">
+              <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+                <span>{title}</span>
+                {description !== undefined && (
+                  <span className="text-sm text-muted-foreground">{description}</span>
+                )}
+                {result === 'cannotBeChecked' && (
+                  <span className="text-sm text-muted-foreground">{t('result.why')}</span>
+                )}
+              </div>
+              <RuleResult result={result} />
+              {deadline !== undefined && (
+                <RuleDeadline
+                  deadline={deadline}
+                  rule={{ ...where, rule: identifier, title }}
+                  canAsk={canAsk}
+                />
               )}
-              {result === 'cannotBeChecked' && (
-                <span className="text-sm text-muted-foreground">{t('result.why')}</span>
-              )}
-            </div>
-            <RuleResult result={result} />
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-function Rules({ scorecard }: { readonly scorecard: EntityScorecard }): React.JSX.Element {
+function Rules({
+  scorecard,
+  deadlines,
+}: {
+  readonly scorecard: EntityScorecard;
+  readonly deadlines: Deadlines;
+}): React.JSX.Element {
   const { t } = useTranslation('scorecards');
   const { levels, rules } = scorecard;
   const isMissing = (rule: Rule): boolean => rule.result !== 'passed';
@@ -63,6 +92,7 @@ function Rules({ scorecard }: { readonly scorecard: EntityScorecard }): React.JS
         <RuleGroup
           title={t('entity.missing', { level: next.title })}
           rules={rules.filter(isFirst)}
+          deadlines={deadlines}
         />
       )}
       {levels.map(({ title }) => (
@@ -70,6 +100,7 @@ function Rules({ scorecard }: { readonly scorecard: EntityScorecard }): React.JS
           key={title}
           title={title}
           rules={rules.filter((rule) => rule.level === title && !isFirst(rule))}
+          deadlines={deadlines}
         />
       ))}
     </>
@@ -77,10 +108,11 @@ function Rules({ scorecard }: { readonly scorecard: EntityScorecard }): React.JS
 }
 
 function Scorecard(props: {
-  readonly blueprint: string;
   readonly scorecard: EntityScorecard;
+  readonly deadlines: Deadlines;
 }): React.JSX.Element {
-  const { blueprint, scorecard } = props;
+  const { scorecard, deadlines } = props;
+  const { blueprint } = deadlines;
   const { t } = useTranslation('scorecards');
   const headingId = useId();
   const level = scorecard.levels.find(({ title }) => title === scorecard.level);
@@ -107,7 +139,7 @@ function Scorecard(props: {
           {t(scorecard.filterCanBeChecked ? 'entity.leftOut' : 'filterCannotBeChecked')}
         </p>
       ) : (
-        <Rules scorecard={scorecard} />
+        <Rules scorecard={scorecard} deadlines={deadlines} />
       )}
     </section>
   );
@@ -119,7 +151,9 @@ function Content(props: {
 }): React.JSX.Element {
   const { blueprint, entity } = props;
   const { t } = useTranslation('scorecards');
-  const query = useQuery(entityScorecardsQuery(useApiClient(), blueprint, entity));
+  const apiClient = useApiClient();
+  const query = useQuery(entityScorecardsQuery(apiClient, blueprint, entity));
+  const dates = useQuery(entityDeadlinesQuery(apiClient, blueprint, entity));
   if (query.data === undefined) {
     return query.isError ? (
       <FailureAlert
@@ -136,8 +170,27 @@ function Content(props: {
   if (items.length === 0) return <p>{t('entity.empty')}</p>;
   return (
     <>
-      {items.map((scorecard) => (
-        <Scorecard key={scorecard.scorecard} blueprint={blueprint} scorecard={scorecard} />
+      {dates.isError && (
+        <FailureAlert
+          texts="scorecards"
+          messageKey={failureKey(dates.error, {
+            server: 'deadline.error',
+            notFound: 'deadline.error',
+          })}
+        />
+      )}
+      {items.map((item) => (
+        <Scorecard
+          key={item.scorecard}
+          scorecard={item}
+          deadlines={{
+            blueprint,
+            entity,
+            scorecard: item.scorecard,
+            items: dates.data?.items.filter(({ scorecard }) => scorecard === item.scorecard) ?? [],
+            canAsk: dates.data?.canAsk ?? false,
+          }}
+        />
       ))}
     </>
   );

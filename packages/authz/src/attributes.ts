@@ -12,8 +12,8 @@ export const CERBOS_PRINCIPAL_ATTRIBUTE_KEYS = [
 /**
  * The closed set of resource attribute keys sent to Cerbos (048 design D10,
  * "Cerbos attribute key inventory"): identifiers, roles and flags only.
- * `047` design D7 adds `visibility` and `viewOwnerId`, `006` design D6 the next four, and `055` design D2 and D5 the last
- * five.
+ * `047` design D7 adds `visibility` and `viewOwnerId`, `006` design D6 the next four, and `055` design D2 and D5 the next
+ * five. `057` design D5 adds the last two.
  */
 export const CERBOS_RESOURCE_ATTRIBUTE_KEYS = [
   'tenantId',
@@ -36,6 +36,8 @@ export const CERBOS_RESOURCE_ATTRIBUTE_KEYS = [
   'respondTeams',
   'causedByCaller',
   'responderType',
+  'isAsker',
+  'deciderType',
 ] as const;
 
 /** The `ownerTeam` sent for an owner that nobody belongs to (053 design D6). It is also a valid team identifier. */

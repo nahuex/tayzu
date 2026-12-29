@@ -102,6 +102,7 @@ import {
   testAppPool,
   type BootstrappedTenant,
 } from '../../../packages/auth/src/__fixtures__/admin-user.js';
+import { createRuleDeadlines } from '@tayzu/catalog/pipeline';
 import { TEST_PASSWORD, TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
 import { csrfHeaders } from './__fixtures__/csrf.js';
 import { testEmailOptions } from './__fixtures__/email-options.js';
@@ -116,7 +117,8 @@ const CERBOS_ADDRESS = 'localhost:3593';
  * Design D10, the "Cerbos attribute key inventory": the exact declared sets.
  * `047-catalog-ui-customization` design D7 adds `visibility` and `viewOwnerId`.
  * `006-workflow-engine-core` design D6 adds the next four, and
- * `055-workflow-approvals-and-composition` design D2 and D5 the last five.
+ * `055-workflow-approvals-and-composition` design D2 and D5 the next five, and
+ * `057-scorecard-deadlines` design D5 the last two.
  */
 const DESIGN_PRINCIPAL_KEYS = ['tenantId', 'teams', 'moderatedBlueprints'];
 const DESIGN_RESOURCE_KEYS = [
@@ -140,6 +142,8 @@ const DESIGN_RESOURCE_KEYS = [
   'respondTeams',
   'causedByCaller',
   'responderType',
+  'isAsker',
+  'deciderType',
 ];
 
 /**
@@ -159,6 +163,8 @@ const MEMBER_ROLE_SHAPE = /^(owner|admin|member)(,(owner|admin|member))*$/;
 const PORT_ROLES = new Set(['admin', 'member']);
 /** `accountKind`: `service`, `standard` (the `_user` enum and the wrapper's defaults). */
 const ACCOUNT_KINDS = new Set(['service', 'standard']);
+/** `deciderType`: the type of an actor. */
+const ACTOR_TYPES = new Set(['user', 'agent', 'integration', 'system', 'workflow']);
 /** An opaque id (a Better Auth user or organization id, a `svc-…` identifier, a system actor). */
 const OPAQUE_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
 /** The fixed ids of the identity wrapper (a create and a listing). */
@@ -292,6 +298,10 @@ function resourceValueHasShape(key: string, value: unknown, tenantId: string): b
       return value === 'shared' || value === 'personal' || value === PLACEHOLDER;
     case 'viewOwnerId':
       return typeof value === 'string' && OPAQUE_ID_SHAPE.test(value);
+    case 'isAsker':
+      return typeof value === 'boolean';
+    case 'deciderType':
+      return typeof value === 'string' && ACTOR_TYPES.has(value);
     default:
       return false;
   }
@@ -319,8 +329,8 @@ function resourceIdHasShape(kind: string, id: string): boolean {
     // Entity identifiers (guarded, Q32), `_`, the masked `_user` placeholder and positions.
     return ENTITY_IDENTIFIER_PATTERN.test(id) || POSITION_SHAPE.test(id);
   }
-  if (kind === RESOURCE_KINDS.savedView) {
-    // The placeholder stands for a view that has no id yet.
+  if (kind === RESOURCE_KINDS.savedView || kind === RESOURCE_KINDS.scorecardException) {
+    // The placeholder stands for one that has no id yet, and for a list.
     return id === PLACEHOLDER || UUID_SHAPE.test(id);
   }
   if (kind === RESOURCE_KINDS.scorecard || kind === RESOURCE_KINDS.scorecardGroup) {
@@ -442,6 +452,7 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
 
     // The Better Auth id of the user the identity operation targets.
     let targetId = '';
+    let exceptionId = '';
     const viewIds: string[] = [];
     state.calls.length = 0;
     state.recording = true;
@@ -647,6 +658,44 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
       await customize('GET', '/v1/blueprints/service/entities/payments/scorecards');
       const page = { entities: ['payments', hostile] };
       await customize('POST', '/v1/blueprints/service/entities/scorecards', page);
+
+      // ...the nine of the dates and the exceptions (057 tasks 4.2 to 4.5), whose reason holds it:
+      // the entity has the marker in its title, so it does not pass the rule...
+      const dated = {
+        ...card,
+        rules: card.rules.map((own) => ({ ...own, deadline: { days: 30 } })),
+      };
+      await customize('PUT', `${cardsUrl}/readiness`, { ...dated, expectedVersion: 2 });
+      const loop = createRuleDeadlines({ pool: pools.appPool });
+      for (let step = 0; (await loop.refresh(tenantId)).outcome !== 'idle'; step += 1) {
+        expect(step, 'the loop ends').toBeLessThan(50);
+      }
+      const entityUrl = '/v1/blueprints/service/entities/payments';
+      const asked = await customize('POST', `${entityUrl}/exceptions`, {
+        scorecard: 'readiness',
+        rule: 'marked',
+        reason: `Reason ${marker}`,
+        until: new Date(Date.now() + 60 * 86_400_000).toISOString(),
+      });
+      exceptionId = (JSON.parse(asked) as { id: string }).id;
+      expect(await customize('GET', `${entityUrl}/deadlines`), 'stored').toContain(marker);
+      await customize('GET', `${cardsUrl}/readiness/deadlines`);
+      expect(await customize('GET', `${cardsUrl}/readiness/exceptions`), 'stored').toContain(
+        marker,
+      );
+      await customize('GET', '/v1/exceptions/waiting');
+      // Who asked does not decide.
+      for (const action of ['approve', 'reject', 'revoke']) {
+        const answer = await send(
+          admin.cookie,
+          'POST',
+          `/v1/exceptions/${exceptionId}/${action}`,
+          {},
+        );
+        expect(answer.status, `${action}: ${answer.body}`).toBeGreaterThanOrEqual(400);
+        expect(answer.status, `${action}: ${answer.body}`).toBeLessThan(500);
+      }
+      await customize('POST', `/v1/exceptions/${exceptionId}/withdraw`, {});
       await customize('DELETE', `${cardsUrl}/readiness`);
 
       // ...the five of their groups (013 task 6.1)...
@@ -673,6 +722,8 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
         ['POST', cardsUrl, { ...card, identifier: hostile }],
         ['PUT', `${cardsUrl}/${hostilePath}`, { ...card, expectedVersion: 1 }],
         ['DELETE', `${cardsUrl}/${hostilePath}`, undefined],
+        ['POST', `/v1/exceptions/${hostilePath}/approve`, {}],
+        ['GET', `${cardsUrl}/${hostilePath}/exceptions`, undefined],
         ['GET', `${groupsUrl}/${hostilePath}`, undefined],
         ['POST', groupsUrl, { ...group, identifier: hostile }],
         ['PUT', `${groupsUrl}/${hostilePath}`, { ...group, expectedVersion: 1 }],
@@ -756,6 +807,13 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
     expect(checkedCards).toEqual(expect.arrayContaining([PLACEHOLDER, 'readiness']));
     const checkedGroups = [...idsOf(RESOURCE_KINDS.scorecardGroup)];
     expect(checkedGroups).toEqual(expect.arrayContaining([PLACEHOLDER, 'standard']));
+    // 057 design D5: with who asked, and the type of who decides.
+    expect([...idsOf(RESOURCE_KINDS.scorecardException)]).toContain(exceptionId);
+    const checkedExceptions = resources.filter(
+      ({ kind, id }) => kind === RESOURCE_KINDS.scorecardException && id === exceptionId,
+    );
+    for (const { attr } of checkedExceptions) expect(attr['isAsker']).toBe(true);
+    expect(checkedExceptions.some(({ attr }) => attr['deciderType'] === 'user')).toBe(true);
     const checkedViews = idsOf(RESOURCE_KINDS.savedView);
     expect(viewIds).toHaveLength(2);
     for (const id of viewIds) expect(checkedViews.has(id), 'a check on each view').toBe(true);

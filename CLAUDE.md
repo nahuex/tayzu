@@ -113,7 +113,7 @@ and Cerbos in front of it.
 
 ```sh
 pnpm install              # install (pnpm 10, Node 22)
-pnpm lint                 # eslint . && markdownlint
+pnpm lint                 # eslint in three parts (memory) && markdownlint
 pnpm typecheck            # root config files + every package
 pnpm test                 # unit + integration tests, through Turborepo
 pnpm test:unit            # unit tests only, no database needed

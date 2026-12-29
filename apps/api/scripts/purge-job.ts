@@ -44,6 +44,10 @@ export type CatalogPurgeTable =
   | 'catalog_entity_calculation'
   | 'catalog_calculation_cursor'
   | 'catalog_timer'
+  | 'catalog_rule_deadline'
+  | 'catalog_rule_deadline_walk'
+  | 'catalog_rule_deadline_cursor'
+  | 'catalog_rule_exception'
   | 'catalog_rule_result'
   | 'catalog_rule_result_walk'
   | 'catalog_rule_result_cursor'
@@ -105,6 +109,19 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
     sql: 'delete from catalog_calculation_cursor where tenant_id = $1',
   },
   { table: 'catalog_timer', sql: 'delete from catalog_timer where tenant_id = $1' },
+  { table: 'catalog_rule_deadline', sql: 'delete from catalog_rule_deadline where tenant_id = $1' },
+  {
+    table: 'catalog_rule_deadline_walk',
+    sql: 'delete from catalog_rule_deadline_walk where tenant_id = $1',
+  },
+  {
+    table: 'catalog_rule_deadline_cursor',
+    sql: 'delete from catalog_rule_deadline_cursor where tenant_id = $1',
+  },
+  {
+    table: 'catalog_rule_exception',
+    sql: 'delete from catalog_rule_exception where tenant_id = $1',
+  },
   { table: 'catalog_rule_result', sql: 'delete from catalog_rule_result where tenant_id = $1' },
   {
     table: 'catalog_rule_result_walk',

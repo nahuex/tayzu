@@ -58,7 +58,7 @@ import { withTenantTransaction } from '@tayzu/db';
 import { stacktraceWithoutMessage } from '@tayzu/observability/stacktrace';
 import type { Pool, PoolClient } from 'pg';
 
-import type { CatalogContext } from '../domain/context.js';
+import type { CatalogContext, Principal } from '../domain/context.js';
 import { parseCatalogContext } from '../domain/context.js';
 import {
   AuthorizationError,
@@ -162,6 +162,20 @@ interface ScorecardGroupMutationAudit extends MutationAuditBase {
   readonly resourceKind: 'scorecard_group';
 }
 
+/** 057 design D5: more time for a rule of an entity, with no change event. Its reason is not here. */
+interface RuleExceptionMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'rule_exception';
+  readonly blueprintIdentifier: string;
+  readonly exception: {
+    readonly state: string;
+    readonly until: string;
+    /** Internal ids. */
+    readonly entityId: string;
+    readonly scorecardId: string;
+    readonly askedBy: Principal;
+  };
+}
+
 /** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
 export type CatalogMutationAudit =
   | CatalogDataMutationAudit
@@ -169,6 +183,7 @@ export type CatalogMutationAudit =
   | ScorecardMutationAudit
   | ScorecardGroupMutationAudit
   | SavedViewMutationAudit
+  | RuleExceptionMutationAudit
   | AppearanceMutationAudit;
 
 /**
@@ -444,6 +459,15 @@ function emitOneAudit(ctx: CatalogContext, audit: CatalogMutationAudit): void {
   if (audit.resourceKind === 'saved_view') {
     attributes['tayzu.catalog.view.visibility'] = audit.visibility;
   }
+  if (audit.resourceKind === 'rule_exception') {
+    const { state, until, entityId, scorecardId, askedBy } = audit.exception;
+    attributes['tayzu.catalog.rule_exception.state'] = state;
+    attributes['tayzu.catalog.rule_exception.until'] = until;
+    attributes['tayzu.catalog.rule_exception.entity.id'] = entityId;
+    attributes['tayzu.catalog.rule_exception.scorecard.id'] = scorecardId;
+    attributes['tayzu.catalog.rule_exception.asked_by.type'] = askedBy.type;
+    attributes['tayzu.catalog.rule_exception.asked_by.id'] = askedBy.id;
+  }
 
   const onBehalfOf = ctx.actor.onBehalfOf;
   if (onBehalfOf) {
@@ -500,6 +524,7 @@ const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp
   [RESOURCE_KINDS.savedView]: UUID_PATTERN,
   [RESOURCE_KINDS.scorecard]: SCORECARD_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.scorecardGroup]: SCORECARD_GROUP_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.scorecardException]: UUID_PATTERN,
   [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
   [RESOURCE_KINDS.integration]: UUID_PATTERN,
   // The one of a workflow has no `_` before it, as a blueprint can.

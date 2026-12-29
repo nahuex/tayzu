@@ -31,6 +31,7 @@ import {
   encodeCursor,
   invalidCursor,
 } from '../domain/pagination.js';
+import { assertCanHaveDeadlines } from '../domain/rule-deadline.js';
 import {
   assertScorecard,
   levelOf,
@@ -46,7 +47,6 @@ import { selectBlueprintRow, type BlueprintRow } from '../persistence/blueprints
 import {
   isForeignKeyViolationCode,
   pgErrorInfo,
-  QUERY_CANCELED_SQLSTATE,
   UNIQUE_VIOLATION_SQLSTATE,
 } from '../persistence/db-errors.js';
 import {
@@ -74,7 +74,9 @@ import {
 } from './pipeline.js';
 import { createQueryPlaces, type TakePlace } from './query-places.js';
 import { refuseSearch } from './query-refusal.js';
+import { startDeadlines } from './rule-deadlines.js';
 import { scorecardCheck } from './scorecard-check.js';
+import { assertPageSize, tooSlow, withinTime } from './scorecard-reads.js';
 
 export interface ListScorecardsInput {
   readonly blueprint?: string;
@@ -225,12 +227,7 @@ function recordRules(definitions: readonly ScorecardDefinition[]): void {
 const CURSOR_SEPARATOR = '/';
 
 function parsePage({ pageSize = 50, cursor }: ListScorecardsInput, limits: CatalogLimits) {
-  if (!Number.isInteger(pageSize) || pageSize < 1) {
-    invalidField('/pageSize', 'Must be a whole number from 1');
-  }
-  if (pageSize > limits.scorecard.maxPageSize) {
-    limitExceeded('scorecard.maxPageSize', 'Page size exceeds the limit');
-  }
+  assertPageSize(pageSize, limits);
   if (cursor === undefined) return { limit: pageSize };
   assertCursorLength(cursor, limits);
   const [blueprint, identifier, ...rest] = decodeCursor(cursor).split(CURSOR_SEPARATOR);
@@ -316,18 +313,6 @@ function throwMappedInsertError(error: unknown): never {
   }
   throw error;
 }
-
-/** Runs the queries of a read, and `refuse` when they pass its time. */
-async function withinTime<Result>(read: () => Promise<Result>, refuse: () => never) {
-  try {
-    return await read();
-  } catch (error) {
-    if (pgErrorInfo(error).code !== QUERY_CANCELED_SQLSTATE) throw error;
-    return refuse();
-  }
-}
-
-const tooSlow = (): never => limitExceeded('scorecard.duration', 'The scorecards took too long');
 
 const hasPassed = (results: RuleResults, index: number): boolean => results?.[index] === true;
 
@@ -486,11 +471,13 @@ export function createScorecardService({
       // Pure and already checked by `validateInput`; parsed again for its values.
       const definition = parseCreate(input, limits);
       const tx = drizzle(client);
+      await startDeadlines(tx, ctx.tenantId, [definition]);
       const { identifier } = definition;
       recordOnSpan(blueprintOf(input), identifier);
       const { row: blueprintRow, blueprint } = await requireBlueprint(tx, ctx, blueprintOf(input));
       const now = new Date();
       assertScorecard(definition, blueprint, now);
+      assertCanHaveDeadlines(definition, blueprintRow.identifier);
 
       await lockScorecardsOf(tx, blueprintRow.id);
       const others = await selectBlueprintScorecards(tx, ctx.tenantId, blueprintRow.identifier);
@@ -543,6 +530,7 @@ export function createScorecardService({
       // Pure and already checked by `validateInput`; parsed again for its values.
       const { definition, expectedVersion } = parseUpdate(input, limits);
       const tx = drizzle(client);
+      await startDeadlines(tx, ctx.tenantId, [definition]);
       const current = await requireScorecard(tx, ctx, input, { forUpdate: true });
       assertOwn(current);
       if (expectedVersion !== current.version) {
@@ -551,6 +539,7 @@ export function createScorecardService({
       const { blueprint } = await requireBlueprint(tx, ctx, current.blueprint);
       const now = new Date();
       assertScorecard(definition, blueprint, now);
+      assertCanHaveDeadlines(definition, current.blueprint);
 
       const { tenantId, actor } = ctx;
       const version = current.version + 1;

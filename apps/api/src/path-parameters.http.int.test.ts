@@ -86,6 +86,17 @@ const BODIES: Readonly<Record<string, Fields>> = {
   'scorecards.create': { ...CARD, identifier: 'created' },
   'scorecards.update': { ...CARD, expectedVersion: 1 },
   'scorecards.levels': { entities: ['nobody'] },
+  // No scorecard has this name: with a date there is an exception, and a member can ask for one.
+  'ruleExceptions.ask': {
+    scorecard: 'missing',
+    rule: 'titled',
+    reason: 'More time',
+    until: '2099-01-01T00:00:00Z',
+  },
+  'ruleExceptions.withdraw': {},
+  'ruleExceptions.approve': {},
+  'ruleExceptions.reject': {},
+  'ruleExceptions.revoke': {},
   'scorecardGroups.update': { ...CARD, blueprints: ['service'], expectedVersion: 1 },
 };
 
@@ -146,6 +157,8 @@ describe('A request names its target once (053 task 7.6)', () => {
     team: `payments-${suffix}`,
     scorecard: `readiness-${suffix}`,
     group: `standard-${suffix.slice(0, 8)}`,
+    // Of nothing: an exception needs a date, and only the worker writes one.
+    exception: randomUUID(),
   };
   const another: Record<string, string> = {
     blueprint: `database-${suffix.slice(0, 8)}`,
@@ -153,6 +166,7 @@ describe('A request names its target once (053 task 7.6)', () => {
     team: `ledger-${suffix}`,
     scorecard: `security-${suffix}`,
     group: `baseline-${suffix.slice(0, 8)}`,
+    exception: randomUUID(),
   };
   let app: App;
   let admin = '';
@@ -290,6 +304,14 @@ describe('A request names its target once (053 task 7.6)', () => {
         'scorecards.summary',
         'scorecards.ofEntity',
         'scorecards.levels',
+        'ruleDeadlines.ofEntity',
+        'ruleDeadlines.list',
+        'ruleExceptions.ask',
+        'ruleExceptions.list',
+        'ruleExceptions.withdraw',
+        'ruleExceptions.approve',
+        'ruleExceptions.reject',
+        'ruleExceptions.revoke',
         'scorecardGroups.get',
         'scorecardGroups.update',
         'scorecardGroups.delete',

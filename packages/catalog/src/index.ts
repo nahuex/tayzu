@@ -14,6 +14,14 @@ export { createLayoutService, type LayoutService } from './service/layouts.js';
 export { createQueryPlaces } from './service/query-places.js';
 export { createScorecardService, type ScorecardService } from './service/scorecards.js';
 export {
+  createRuleDeadlineService,
+  type RuleDeadlineService,
+} from './service/rule-deadline-reads.js';
+export {
+  createRuleExceptionService,
+  type RuleExceptionService,
+} from './service/rule-exceptions.js';
+export {
   createScorecardGroupService,
   type ScorecardGroupService,
 } from './service/scorecard-groups.js';

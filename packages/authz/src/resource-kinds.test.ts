@@ -55,6 +55,11 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS).toHaveProperty('scorecardGroup', 'scorecard_group');
   });
 
+  /** `057-scorecard-deadlines` task 4.2 (design D5): more time for a rule of an entity. */
+  it('has the scorecard exception kind', () => {
+    expect(RESOURCE_KINDS).toHaveProperty('scorecardException', 'scorecard_exception');
+  });
+
   it('keeps the four existing kinds', () => {
     expect(RESOURCE_KINDS.catalogBlueprint).toBe('catalog_blueprint');
     expect(RESOURCE_KINDS.catalogEntity).toBe('catalog_entity');

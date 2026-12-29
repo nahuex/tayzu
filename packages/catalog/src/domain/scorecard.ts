@@ -61,6 +61,13 @@ export interface ScorecardQuery {
   conditions: (PropertyRule | RelationRule)[];
 }
 
+/** How long there is to repair a rule from when it breaks (057 design D1). */
+export interface RuleDeadline {
+  days: number;
+  /** How many days before the end to remind, from the first reminder. */
+  remindDays?: number[];
+}
+
 export interface ScorecardRule {
   identifier: string;
   title: string;
@@ -68,6 +75,7 @@ export interface ScorecardRule {
   /** The title of a level, never the first. */
   level: string;
   query: ScorecardQuery;
+  deadline?: RuleDeadline;
 }
 
 export interface ScorecardDefinition {
@@ -87,7 +95,7 @@ export interface ResolvedScorecard {
   rules: { identifier: string; level: number; query: ResolvedGroup | null }[];
 }
 
-const RULE_IDENTIFIER_PATTERN = /^[A-Za-z0-9@_=-]{1,100}$/;
+export const RULE_IDENTIFIER_PATTERN = /^[A-Za-z0-9@_=-]{1,100}$/;
 
 export const DEFAULT_LEVELS: readonly ScorecardLevel[] = [
   { title: 'Basic', color: 'paleBlue' },
@@ -99,6 +107,8 @@ export const DEFAULT_LEVELS: readonly ScorecardLevel[] = [
 const MAX_TITLE = 256;
 const MAX_LEVEL_TITLE = 64;
 const MAX_DESCRIPTION = 4096;
+const MAX_DEADLINE_DAYS = 365;
+const MAX_REMINDERS = 3;
 
 type Limits = CatalogLimits['scorecard'];
 
@@ -203,6 +213,29 @@ function parseDescription(value: unknown, path: string): string {
   return value;
 }
 
+const isDays = (value: unknown, most: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= most;
+
+function parseDeadline(value: unknown, path: string): RuleDeadline {
+  const { days, remindDays } = parseObject(value, path, ['days', 'remindDays']);
+  if (!isDays(days, MAX_DEADLINE_DAYS)) {
+    invalidField(`${path}/days`, `Must be a whole number from 1 to ${String(MAX_DEADLINE_DAYS)}`);
+  }
+  if (remindDays === undefined) return { days };
+  const isValid =
+    Array.isArray(remindDays) &&
+    remindDays.length <= MAX_REMINDERS &&
+    new Set(remindDays).size === remindDays.length &&
+    remindDays.every((before) => isDays(before, days - 1));
+  if (!isValid) {
+    invalidField(
+      `${path}/remindDays`,
+      `Must be up to ${String(MAX_REMINDERS)} different whole numbers, each one less than the days`,
+    );
+  }
+  return { days, remindDays: remindDays.toSorted((a, b) => b - a) };
+}
+
 function parseRules(
   value: unknown,
   levels: readonly ScorecardLevel[],
@@ -214,7 +247,14 @@ function parseRules(
   const identifiers = new Set<string>();
   return value.map((item: unknown, index) => {
     const path = `/rules/${String(index)}`;
-    const rule = parseObject(item, path, ['identifier', 'title', 'description', 'level', 'query']);
+    const rule = parseObject(item, path, [
+      'identifier',
+      'title',
+      'description',
+      'level',
+      'query',
+      'deadline',
+    ]);
     const identifier = parseIdentifier(
       rule['identifier'],
       `${path}/identifier`,
@@ -232,6 +272,10 @@ function parseRules(
     const level = levels.findIndex((own) => own.title === wanted);
     if (level === -1) invalidField(`${path}/level`, 'Must be the title of a level');
     if (level === 0) invalidField(`${path}/level`, 'The first level has no rules');
+    const deadline =
+      rule['deadline'] === undefined
+        ? undefined
+        : parseDeadline(rule['deadline'], `${path}/deadline`);
 
     return {
       identifier,
@@ -241,6 +285,7 @@ function parseRules(
         : { description: parseDescription(rule['description'], `${path}/description`) }),
       level: wanted ?? '',
       query: parseQuery(rule['query'], `${path}/query`, limits),
+      ...(deadline && { deadline }),
     };
   });
 }
