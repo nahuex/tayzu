@@ -67,6 +67,7 @@ import { currentLocale, localizedText, type Locale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 import { IconText, PropertyLabel } from '../lib/icons/icon-text.js';
 import { blueprintScorecardsQuery, type ScorecardItem } from '../scorecards/scorecard-queries.js';
+import { CreateActions } from '../workflows/lazy-workflows-pages.js';
 
 import { PropertyCell } from './cells.js';
 import {
@@ -404,7 +405,10 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
 
   return (
     <div className="flex min-w-0 flex-col gap-4 p-4">
-      <h1 className="text-xl font-semibold">{title}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">{title}</h1>
+        <CreateActions blueprint={blueprint} />
+      </div>
       <TableToolbar
         blueprint={blueprint}
         columns={allColumns}

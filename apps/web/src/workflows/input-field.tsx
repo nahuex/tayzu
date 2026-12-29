@@ -8,6 +8,7 @@ import { FilterSelect } from '../catalog/filter-value.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { FormField, type ControlProps } from '../settings/form-field.js';
 
+import { FixedValue } from './fixed-value.js';
 import {
   isList,
   kindOf,
@@ -16,6 +17,7 @@ import {
   type InputKind,
   type InputProblem,
 } from './input-values.js';
+import type { FieldAnswer } from './live-form.js';
 import { ReferenceControl } from './reference-field.js';
 import type { LaunchInput } from './workflow-queries.js';
 
@@ -61,6 +63,7 @@ function InputControl(props: {
   readonly input: LaunchInput;
   readonly title: string;
   readonly draft: Draft;
+  readonly answer: FieldAnswer | undefined;
   readonly onChange: (draft: Draft) => void;
 }): React.JSX.Element {
   const { control, input, draft, onChange } = props;
@@ -88,6 +91,8 @@ function InputControl(props: {
         isList={isList(input)}
         isRequired={input.required}
         chosen={draft}
+        offer={props.answer}
+        sort={input.sort}
         onChange={onChange}
       />
     );
@@ -123,7 +128,7 @@ function InputControl(props: {
 }
 
 /** The contract only says that a definition is an object. Its title is as in the catalog. */
-function titleOf({ identifier, definition }: LaunchInput, locale: 'en' | 'es'): string {
+export function titleOf({ identifier, definition }: LaunchInput, locale: 'en' | 'es'): string {
   const title = definition['title'] as { en: string; es?: string } | undefined;
   return title === undefined ? identifier : localizedText(title, locale);
 }
@@ -132,15 +137,27 @@ export function InputField(props: {
   readonly input: LaunchInput;
   readonly draft: Draft;
   readonly problem: InputProblem | undefined;
+  /** What the server says of it. Absent in a form that is always the same. */
+  readonly answer?: FieldAnswer | undefined;
+  readonly isFromLink?: boolean;
   readonly onChange: (draft: Draft) => void;
 }): React.JSX.Element {
-  const { input, problem } = props;
+  const { input, problem, answer } = props;
   const { t, i18n } = useTranslation('workflows');
   const title = titleOf(input, currentLocale(i18n));
   const kind = kindOf(input);
+  const isFixed = answer !== undefined && (answer.disabled || answer.readOnly);
+  const failed = answer?.failedOptions ?? [];
   const hint = [
     input.description,
-    kind === 'list' || kind === 'object' ? t(`input.hint.${kind}`) : null,
+    !isFixed && (kind === 'list' || kind === 'object') ? t(`input.hint.${kind}`) : null,
+    isFixed ? t(answer.disabled ? 'input.disabled' : 'input.readOnly') : null,
+    props.isFromLink === true ? t('link.from') : null,
+    failed.length > 0
+      ? t('input.failedOptions', {
+          options: failed.map((option) => t(`input.option.${option}`)).join(', '),
+        })
+      : null,
   ]
     .filter((part) => part !== null)
     .join(' ');
@@ -150,15 +167,20 @@ export function InputField(props: {
       {...(hint !== '' && { hint })}
       error={problem && t(`input.error.${problem}`)}
     >
-      {(control) => (
-        <InputControl
-          control={control}
-          input={input}
-          title={title}
-          draft={props.draft}
-          onChange={props.onChange}
-        />
-      )}
+      {(control) =>
+        isFixed ? (
+          <FixedValue control={control} value={answer.default} isDisabled={answer.disabled} />
+        ) : (
+          <InputControl
+            control={control}
+            input={input}
+            title={title}
+            draft={props.draft}
+            answer={answer}
+            onChange={props.onChange}
+          />
+        )
+      }
     </FormField>
   );
 }

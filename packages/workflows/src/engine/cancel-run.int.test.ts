@@ -33,6 +33,7 @@ import { createExecuteWorkflowExecutor } from '../nodes/execute-workflow.js';
 import { inputExecutor } from '../nodes/input.js';
 import { createRunQueue } from '../queue/run-queue.js';
 import { createWorkflowInputService } from '../service/workflow-inputs.js';
+import { createFormRunners } from '../service/form-runners.js';
 import { createWorkflowService } from '../service/workflows.js';
 import { startedBy } from '../triggers/__fixtures__/trigger-world.js';
 import { onRunEnd } from './__fixtures__/conclusion-world.js';
@@ -239,7 +240,13 @@ describe('at the same time as who cancels (3.2)', () => {
     await bootstrapSystemBlueprints({ pool: world.db.app, authz }, tenantId);
     const pool = world.db.app;
     const blueprints = createBlueprintService({ pool, authz });
-    const service = createWorkflowService({ pool, authz, blueprints, jq });
+    const service = createWorkflowService({
+      pool,
+      authz,
+      blueprints,
+      jq,
+      forms: createFormRunners(),
+    });
     const { cancelRun } = service as unknown as CancelsRuns;
     const admin = {
       tenantId,

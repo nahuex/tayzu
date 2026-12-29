@@ -41,7 +41,7 @@ import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 import { IconText } from '../lib/icons/icon-text.js';
 import { EntityScorecards } from '../scorecards/entity-scorecards.js';
-import { EntityRuns } from '../workflows/lazy-workflows-pages.js';
+import { EntityActions, EntityRuns } from '../workflows/lazy-workflows-pages.js';
 
 import { useLayoutQuery } from './customization-queries.js';
 import { EntityDelete } from './entity-delete.js';
@@ -161,7 +161,10 @@ function EntityPageContent(): React.JSX.Element | null {
         <h1 className="min-w-0 text-xl font-semibold">
           <IconText icon={item.icon ?? definition.icon}>{item.title}</IconText>
         </h1>
-        <EntityDelete blueprint={blueprint} entity={entity} />
+        <div className="flex flex-wrap items-center gap-2">
+          <EntityActions blueprint={blueprint} entity={{ identifier: entity, title: item.title }} />
+          <EntityDelete blueprint={blueprint} entity={entity} />
+        </div>
       </div>
       <dl className="grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
         <Field label={t('entity.fields.identifier')}>

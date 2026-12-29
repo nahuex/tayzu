@@ -23,6 +23,7 @@ import { executeRun } from '../engine/execute-run.js';
 import { workflowPrincipal } from '../engine/principal.js';
 import { createRunStore } from '../engine/run-store.js';
 import { createRunQueue } from '../queue/run-queue.js';
+import { createFormRunners } from '../service/form-runners.js';
 import { createWorkflowService } from '../service/workflows.js';
 import {
   DEATHS,
@@ -137,6 +138,7 @@ describe('9.1 reading the events once', () => {
       authz: world.authz,
       blueprints: world.blueprints,
       jq,
+      forms: createFormRunners(),
     });
     const admin = world.admin(tenantId);
     const definition = startedBy(onEvent('changed', { condition: [TIER_CHANGED] }));

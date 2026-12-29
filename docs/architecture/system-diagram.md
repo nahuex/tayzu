@@ -94,7 +94,7 @@ flowchart TB
                 meApi["Session state route (003)<br/>GET /v1/me<br/>session cookie only, uniform 401, per-principal rate limit"]
                 integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
                 githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
-                workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
+                workflowsApi["Workflow routes (006 to 010)<br/>19 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back<br/>works out the forms with jq, one runner for each organization (010)"]
                 workflowCallbackApi["Workflow report routes (006, 007)<br/>POST /v1/workflow-callbacks and /logs<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
                 webRoutesApi["Web app routes (003)<br/>mounted only when WEB_DIST_DIR is set<br/>GET /assets/* (hashed, immutable) · root build files<br/>SPA fallback: index.html for / and every app page"]
             end

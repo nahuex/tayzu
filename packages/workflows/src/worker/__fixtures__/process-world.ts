@@ -17,6 +17,7 @@ import { PUBLIC_ADDRESS, startReceiver } from '../../nodes/__fixtures__/receiver
 import { createSendRequest, type SendRequest } from '../../nodes/send-request.js';
 import { callbackKeyText, vaultPair } from '../../secrets/__fixtures__/keys.js';
 import { createWorkflowSecretService } from '../../service/workflow-secrets.js';
+import { createFormRunners } from '../../service/form-runners.js';
 import { createWorkflowService } from '../../service/workflows.js';
 import { openTriggerWorld } from '../../triggers/__fixtures__/trigger-world.js';
 import { createWorkflowProcess } from '../create.js';
@@ -68,7 +69,13 @@ export async function openProcessWorld() {
     ...world,
     receiver,
     sendsTo,
-    workflows: createWorkflowService({ pool: db.app, authz, blueprints, jq }),
+    workflows: createWorkflowService({
+      pool: db.app,
+      authz,
+      blueprints,
+      jq,
+      forms: createFormRunners(),
+    }),
     secrets: createWorkflowSecretService({
       pool: db.app,
       authz,

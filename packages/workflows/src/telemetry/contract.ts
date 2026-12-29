@@ -19,11 +19,22 @@ export const attributeKeys = {
   reason: 'tayzu.workflow.reason',
   queue: 'tayzu.workflow.queue',
   count: 'tayzu.workflow.count',
+  formExpressions: 'tayzu.workflow.form.expressions',
 } as const;
 
 const { tenantId, actorType, actorId } = sharedAttributeKeys;
-const { runId, nodeRunId, triggerType, nodeType, outcome, logOutcome, reason, queue, count } =
-  attributeKeys;
+const {
+  runId,
+  nodeRunId,
+  triggerType,
+  nodeType,
+  outcome,
+  logOutcome,
+  reason,
+  queue,
+  count,
+  formExpressions,
+} = attributeKeys;
 
 export interface SpanContract {
   readonly name: string;
@@ -32,10 +43,10 @@ export interface SpanContract {
   readonly requiredAttributes: readonly string[];
 }
 
-const operation = (name: string): SpanContract => ({
+const operation = (name: string, ...others: readonly string[]): SpanContract => ({
   name,
   kind: 'operation',
-  requiredAttributes: [tenantId, actorType, actorId, 'tayzu.catalog.operation'],
+  requiredAttributes: [tenantId, actorType, actorId, 'tayzu.catalog.operation', ...others],
 });
 
 export const SPANS: readonly SpanContract[] = [
@@ -53,6 +64,8 @@ export const SPANS: readonly SpanContract[] = [
     'listRunLogs',
     'listEntityRuns',
   ].map((name) => operation(`workflows.${name}`)),
+  // `workflows.run` has it too, when its form has something to work out.
+  operation('workflows.getForm', formExpressions),
   ...['list', 'set', 'delete', 'rotateSigningKey'].map((name) =>
     operation(`workflowSecrets.${name}`),
   ),
@@ -119,6 +132,18 @@ export const METRICS: readonly MetricContract[] = [
     instrumentType: 'counter',
     unit: '{response}',
     attributes: [outcome],
+  },
+  {
+    name: 'tayzu.workflows.form.failures',
+    instrumentType: 'counter',
+    unit: '{form}',
+    attributes: [reason],
+  },
+  {
+    name: 'tayzu.workflows.form.refusals',
+    instrumentType: 'counter',
+    unit: '{launch}',
+    attributes: [reason],
   },
 ];
 

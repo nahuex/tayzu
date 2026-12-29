@@ -20,6 +20,7 @@ const OPERATIONS = [
   ['workflows.update', 'put', '/v1/workflows/{workflow}', true],
   ['workflows.delete', 'delete', '/v1/workflows/{workflow}', true],
   ['workflows.run', 'post', '/v1/workflows/{workflow}/runs', false],
+  ['workflows.getForm', 'post', '/v1/workflows/{workflow}/triggers/{trigger}/form', false],
   ['workflows.listRuns', 'get', '/v1/workflow-runs', false],
   ['workflows.getRun', 'get', '/v1/workflow-runs/{run}', false],
   ['workflows.cancelRun', 'post', '/v1/workflow-runs/{run}/cancellation', false],
@@ -97,12 +98,13 @@ describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => 
       ]),
     );
     expect(inputs).toEqual({
-      'workflows.list': ['cursor', 'workflow'],
+      'workflows.list': ['cursor', 'offeredFor', 'workflow'],
       'workflows.get': ['workflow'],
       'workflows.create': ['definition'],
       'workflows.update': ['definition', 'expectedVersion', 'workflow'],
       'workflows.delete': ['workflow'],
       'workflows.run': ['inputs', 'trigger', 'workflow'],
+      'workflows.getForm': ['inputs', 'trigger', 'workflow'],
       'workflows.listRuns': [
         'cursor',
         'from',

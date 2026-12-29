@@ -247,9 +247,28 @@ export function disconnect(definition: Definition, index: number): Definition {
 
 const UNSAFE = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** One that is not in the list stays out of it. */
+function setInList(
+  list: readonly unknown[],
+  [index, ...rest]: readonly string[],
+  value: unknown,
+): readonly unknown[] {
+  const at = Number(index);
+  if (!Object.hasOwn(list, at)) return list;
+  const item = asObject(list[at]);
+  if (rest.length > 0 && item === undefined) return list;
+  const changed = rest.length === 0 ? value : setAt(item ?? {}, rest, value);
+  return changed === list[at] ? list : list.with(at, changed);
+}
+
 function setAt(object: Json, path: readonly string[], value: unknown): Json {
   const [name, ...rest] = path;
   if (name === undefined) return object;
+  const list = asList(object[name]);
+  if (rest.length > 0 && list !== undefined) {
+    const changed = setInList(list, rest, value);
+    return changed === list ? object : { ...object, [name]: changed };
+  }
   if (rest.length > 0) {
     const inner = asObject(object[name]);
     const changed = setAt(inner ?? {}, rest, value);

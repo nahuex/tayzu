@@ -14,6 +14,10 @@ export interface EvaluateInput {
   /** The program runs once for each. */
   readonly objects: readonly unknown[];
   readonly timeoutMs: number;
+  /** How long it waits to start. After that it fails with `busy`, and never runs. */
+  readonly queueMs?: number | undefined;
+  /** The `performance.now()` when its time is over, also when it started late. */
+  readonly endBy?: number | undefined;
   readonly maxObjectBytes: number;
   /** Of all the outputs together. */
   readonly maxTotalBytes: number;
@@ -44,11 +48,26 @@ function givePlaces(): void {
   }
 }
 
-async function inPlace<Value>(owner: unknown, work: () => Promise<Value>): Promise<Value> {
-  await new Promise<void>((start) => {
-    waitingForPlace.push({ owner, start });
-    givePlaces();
-  });
+async function inPlace<Value>(
+  owner: unknown,
+  queueMs: number | undefined,
+  work: () => Promise<Value>,
+): Promise<Value> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((start, reject) => {
+      const waiting = { owner, start };
+      waitingForPlace.push(waiting);
+      givePlaces();
+      if (queueMs === undefined || !waitingForPlace.includes(waiting)) return;
+      timer = setTimeout(() => {
+        waitingForPlace.splice(waitingForPlace.indexOf(waiting), 1);
+        reject(new ExpressionError('busy'));
+      }, queueMs);
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   try {
     return await work();
   } finally {
@@ -139,13 +158,25 @@ export function createJqRunner(owner: string | symbol = Symbol('runner')): JqRun
       return reply.broken;
     },
 
-    async evaluate({ program, objects, timeoutMs, maxObjectBytes, maxTotalBytes, onStart }) {
+    async evaluate({
+      program,
+      objects,
+      timeoutMs,
+      queueMs,
+      endBy = Infinity,
+      maxObjectBytes,
+      maxTotalBytes,
+      onStart,
+    }) {
+      const startBy = queueMs === undefined ? undefined : performance.now() + queueMs;
+      const left = () => startBy && Math.max(0, startBy - performance.now());
       const reply = await inTurn(
-        (turn) => turn,
+        (turn) => (queueMs === undefined ? turn : waitFor(turn, { ms: queueMs, code: 'busy' })),
         () =>
-          inPlace(owner, () => {
+          inPlace(owner, left(), () => {
             onStart?.();
-            const until = performance.now() + timeoutMs;
+            const until = Math.min(performance.now() + timeoutMs, endBy);
+            const timeLeft = () => Math.max(0, until - performance.now());
             const run = (groupSize: number, ms: number) =>
               request(
                 {
@@ -158,11 +189,11 @@ export function createJqRunner(owner: string | symbol = Symbol('runner')): JqRun
                 },
                 ms,
               );
-            return run(GROUP_SIZE, timeoutMs).catch((error: unknown) => {
+            return run(GROUP_SIZE, timeLeft()).catch((error: unknown) => {
               // The objects of a group share the memory of one call. The thread ended with it, so
               // this is another one, and it has only the time that is left.
               if (closed || objects.length < 2 || !isCrash(error)) throw error;
-              return run(1, Math.max(0, until - performance.now()));
+              return run(1, timeLeft());
             });
           }),
       );

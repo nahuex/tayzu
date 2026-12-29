@@ -1,5 +1,5 @@
 /** Which step the server refused, from the path that it gives (008 design D5). */
-import { fieldsOf } from './fields.js';
+import { allFieldsOf } from './fields.js';
 import { readGraph } from './graph.js';
 import { asList, asObject, asText, type Json } from './json.js';
 
@@ -29,7 +29,7 @@ export function refusalAt(definition: Json, pointer: string): Refusal | undefine
   const node = list === 'nodes' ? asList(definition['nodes'])?.[Number(index)] : undefined;
   const step = asText(asObject(node)?.['identifier']);
   if (step === undefined) return undefined;
-  const paths = [['title'], ...(fieldsOf(node) ?? []).map((field) => field.path)];
+  const paths = [['title'], ...allFieldsOf(node).map((field) => field.path)];
   // Something missing is refused where it should be, or in the object that should have it.
   const field =
     paths.find((one) => startsWith(path, one)) ??

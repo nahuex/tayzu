@@ -1,8 +1,9 @@
 /** The fields of each type of step in its panel (008 design D3). What is not here is in the JSON. */
-import { asObject, asText } from './json.js';
+import { formFieldsOf, formIn } from './form-fields.js';
+import { asList, asObject, asText } from './json.js';
 import type { StepType } from './changes.js';
 
-type FieldName =
+export type FieldName =
   | 'published'
   | 'formInputs'
   | 'permissions'
@@ -30,7 +31,26 @@ type FieldName =
   | 'responders'
   | 'launcher'
   | 'trigger'
-  | 'wait';
+  | 'wait'
+  | 'inputTitle'
+  | 'inputDescription'
+  | 'choices'
+  | 'default'
+  | 'computedDefault'
+  | 'visible'
+  | 'disabled'
+  | 'readOnly'
+  | 'dataset'
+  | 'sort'
+  | 'pageTitle'
+  | 'constraint'
+  | 'message'
+  | 'on'
+  | 'offerField'
+  | 'inHub'
+  | 'variant'
+  | 'openText'
+  | 'launchText';
 
 interface FieldBase {
   /** Of its label. */
@@ -42,8 +62,9 @@ interface FieldBase {
 }
 
 export type StepField = FieldBase &
+  /** An expression is a text, and `true` or `false` is one too. */
   (
-    | { readonly kind: 'text' | 'long' | 'number' | 'json' }
+    | { readonly kind: 'text' | 'long' | 'number' | 'json' | 'expression' }
     | { readonly kind: 'flag'; readonly byDefault: boolean }
     | {
         readonly kind: 'choice';
@@ -52,12 +73,16 @@ export type StepField = FieldBase &
         readonly byDefault?: string;
         /** With no text of their own, such as the methods. */
         readonly isLiteral?: boolean;
+        /** The text of each one, when it comes from the definition. */
+        readonly texts?: Readonly<Record<string, string>>;
       }
   );
 
 /** The value at `path`, or `undefined`. */
 export function valueAt(node: unknown, path: readonly string[]): unknown {
   return path.reduce<unknown>((value, name) => {
+    const list = asList(value);
+    if (list !== undefined) return list[Number(name)];
     const object = asObject(value);
     return object !== undefined && Object.hasOwn(object, name) ? object[name] : undefined;
   }, node);
@@ -98,12 +123,14 @@ const waitsForReport = (node: unknown): boolean =>
   valueAt(node, inConfig('synchronized')) === false;
 const waitsForRun = (node: unknown): boolean => valueAt(node, inConfig('wait')) !== false;
 
+/** Only one that its own part of the panel cannot draw. */
+const FORM_INPUTS: StepField = {
+  ...simple('json', 'formInputs', 'userInputs'),
+  when: (node) => formIn(node) === undefined,
+};
+
 const FIELDS: Readonly<Record<StepType, readonly StepField[]>> = {
-  SELF_SERVE_TRIGGER: [
-    PUBLISHED,
-    simple('json', 'formInputs', 'userInputs'),
-    simple('json', 'permissions', 'permissions'),
-  ],
+  SELF_SERVE_TRIGGER: [PUBLISHED, FORM_INPUTS, simple('json', 'permissions', 'permissions')],
   EVENT_TRIGGER: [
     PUBLISHED,
     {
@@ -116,11 +143,7 @@ const FIELDS: Readonly<Record<StepType, readonly StepField[]>> = {
     simple('json', 'condition', 'condition'),
   ],
   SCHEDULE_TRIGGER: [PUBLISHED, simple('text', 'cron', 'cron')],
-  WORKFLOW_TRIGGER: [
-    PUBLISHED,
-    simple('json', 'formInputs', 'userInputs'),
-    simple('json', 'gives', 'output'),
-  ],
+  WORKFLOW_TRIGGER: [PUBLISHED, FORM_INPUTS, simple('json', 'gives', 'output')],
   WORKFLOW_RUN_CONCLUDED_TRIGGER: [
     PUBLISHED,
     simple('text', 'workflow', 'workflowIdentifier'),
@@ -179,6 +202,12 @@ export function fieldsOf(node: unknown): readonly StepField[] | undefined {
   if (type === undefined || !Object.hasOwn(FIELDS, type)) return undefined;
   return FIELDS[type as StepType].filter(({ when }) => when === undefined || when(node));
 }
+
+/** Also those of its form. */
+export const allFieldsOf = (node: unknown): readonly StepField[] => [
+  ...(fieldsOf(node) ?? []),
+  ...formFieldsOf(node),
+];
 
 export const keyOf = (step: string, path: readonly string[]): string =>
   JSON.stringify([step, ...path]);

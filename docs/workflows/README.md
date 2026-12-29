@@ -8,6 +8,7 @@ change in the catalog, a schedule or the end of another workflow can start it to
 | Page                                | What it is for                                           |
 | ----------------------------------- | -------------------------------------------------------- |
 | [Definition](definition.md)         | To write a workflow: its triggers, nodes and limits      |
+| [Forms](forms.md)                   | To write the form that launches a workflow, and offer it |
 | [Editor](editor.md)                 | To write it with steps, and to read the drawing of a run |
 | [Approvals](approvals.md)           | To ask people, and to know who can answer                |
 | [Webhooks](webhooks.md)             | To receive a request, check its signature and report     |
@@ -21,8 +22,9 @@ is `openapi/workflows.openapi.json`. The decisions are in
 [ADR-0040](../adr/0040-secrets-that-only-the-worker-opens.md),
 [ADR-0041](../adr/0041-requests-to-addresses-of-a-tenant.md),
 [ADR-0043](../adr/0043-who-can-answer-an-approval.md),
-[ADR-0046](../adr/0046-a-run-is-tried-again-as-itself.md) and
-[ADR-0047](../adr/0047-one-definition-and-no-stored-positions.md).
+[ADR-0046](../adr/0046-a-run-is-tried-again-as-itself.md),
+[ADR-0047](../adr/0047-one-definition-and-no-stored-positions.md) and
+[ADR-0048](../adr/0048-forms-worked-out-in-the-server-and-in-order.md).
 
 ## Who can do what
 
@@ -73,5 +75,5 @@ with who can launch it. The same is true for a workflow that another one runs. R
 - Cancelling a run does not stop a job that already started in another system.
 - Nobody is told by email or chat that something waits for them. The page says it.
 - Times are in UTC.
-- An input that changes what the form shows (`visible`, `dependsOn` and the like of Port)
-  is refused.
+- A form cannot ask for a secret or for a file. See [Forms](forms.md#what-a-form-does-not-do).
+- An approval does not have the rules of a form: a definition that writes them there is refused.

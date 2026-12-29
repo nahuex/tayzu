@@ -15,12 +15,17 @@ import { labelIdOf, type ControlProps } from '../settings/form-field.js';
 import { namedFilter } from '../settings/team-queries.js';
 
 import type { Choice } from './input-values.js';
+import type { FieldAnswer } from './live-form.js';
 import type { LaunchInput } from './workflow-queries.js';
 
+/** Which entities can be chosen. All of them when nothing says it. */
+type Offer = FieldAnswer | undefined;
 type Reference = NonNullable<LaunchInput['reference']>;
 
 /** The most that the list offers at once. */
 const OFFERED = 20;
+/** The most that one page of a search has. */
+const MOST_CHOSEN = 100;
 
 const blueprintOf = (reference: Reference): string =>
   reference.type === 'entity' ? reference.blueprint : `_${reference.type}`;
@@ -28,6 +33,8 @@ const blueprintOf = (reference: Reference): string =>
 function ReferenceDialog(props: {
   readonly title: string;
   readonly blueprint: string;
+  readonly offer: Offer;
+  readonly sort: LaunchInput['sort'];
   /** The ones that are chosen already are not offered. */
   readonly chosen: readonly Choice[];
   readonly onChoose: (choice: Choice) => void;
@@ -36,25 +43,32 @@ function ReferenceDialog(props: {
 }): React.JSX.Element {
   const { t } = useTranslation('workflows');
   const { typed, setTyped, text, isCurrent } = useSearchText();
-  const filter = namedFilter(text);
+  const { offer, sort } = props;
+  const named = namedFilter(text);
+  const rules = [offer?.filter, named].filter((rule) => rule !== null && rule !== undefined);
+  const filter = rules.length > 1 ? { combinator: 'and', rules } : rules[0];
+  const isNothing = offer?.list === 'none';
   const search = useEntityPage({
     blueprint: props.blueprint,
     paging: {
-      sort: 'title',
-      order: 'asc',
+      sort: sort?.field ?? 'title',
+      order: sort?.order ?? 'asc',
       pageSize: OFFERED,
       ...(filter !== undefined && { filter: { state: 'filter', filter } }),
     },
     cursor: undefined,
-    enabled: isCurrent,
+    enabled: isCurrent && !isNothing,
   });
   const error = isCurrent ? search.error : null;
   const chosen = new Set(props.chosen.map(({ identifier }) => identifier));
-  const entities = isCurrent
-    ? search.data?.items.filter(({ identifier }) => !chosen.has(identifier))
-    : undefined;
+  const entities = isNothing
+    ? []
+    : isCurrent
+      ? search.data?.items.filter(({ identifier }) => !chosen.has(identifier))
+      : undefined;
 
   function note(): string {
+    if (isNothing) return t('search.nothing');
     if (error !== null) return '';
     if (entities === undefined) return t('search.loading');
     if (search.data?.cursor !== undefined) return t('search.more');
@@ -94,6 +108,35 @@ function ReferenceDialog(props: {
   );
 }
 
+/** The ones that were chosen and that the list does not have any more. */
+function useNotOffered(
+  blueprint: string,
+  offer: Offer,
+  chosen: readonly Choice[],
+): readonly Choice[] {
+  const isFiltered = offer?.list === 'filtered' && chosen.length > 0;
+  const identifiers = chosen.map(({ identifier }) => identifier);
+  const isOneOfThem = { property: '$identifier', operator: 'in', value: identifiers };
+  const { data } = useEntityPage({
+    blueprint,
+    paging: {
+      sort: 'identifier',
+      order: 'asc',
+      pageSize: MOST_CHOSEN,
+      filter: {
+        state: 'filter',
+        filter: { combinator: 'and', rules: [offer?.filter, isOneOfThem] },
+      },
+    },
+    cursor: undefined,
+    enabled: isFiltered,
+  });
+  if (offer?.list === 'none') return chosen;
+  if (!isFiltered || data === undefined || data.cursor !== undefined) return [];
+  const found = new Set(data.items.map(({ identifier }) => identifier));
+  return chosen.filter(({ identifier }) => !found.has(identifier));
+}
+
 export function ReferenceControl(props: {
   readonly control: ControlProps;
   readonly title: string;
@@ -101,6 +144,8 @@ export function ReferenceControl(props: {
   readonly isList: boolean;
   readonly isRequired: boolean;
   readonly chosen: readonly Choice[];
+  readonly offer: Offer;
+  readonly sort: LaunchInput['sort'];
   readonly onChange: (chosen: readonly Choice[]) => void;
 }): React.JSX.Element {
   const { control, title, isList, chosen, onChange } = props;
@@ -108,6 +153,7 @@ export function ReferenceControl(props: {
   const openerRef = useRef<HTMLButtonElement>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [first] = chosen;
+  const lost = useNotOffered(blueprintOf(props.reference), props.offer, chosen);
   /** The button that was pressed goes away with what it takes out. */
   const takeOut = (left: readonly Choice[]): void => {
     onChange(left);
@@ -167,10 +213,19 @@ export function ReferenceControl(props: {
           </Button>
         )}
       </div>
+      <p role="status" className="text-sm text-destructive empty:hidden">
+        {lost.length > 0 &&
+          t('input.notOffered', {
+            count: lost.length,
+            titles: lost.map((choice) => choice.title).join(', '),
+          })}
+      </p>
       {isOpen && (
         <ReferenceDialog
           title={title}
           blueprint={blueprintOf(props.reference)}
+          offer={props.offer}
+          sort={props.sort}
           chosen={isList ? chosen : []}
           onChoose={(choice) => {
             onChange(isList ? [...chosen, choice] : [choice]);

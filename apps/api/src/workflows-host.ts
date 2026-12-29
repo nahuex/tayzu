@@ -2,6 +2,7 @@
 import { createBlueprintService } from '@tayzu/catalog';
 import { createJqRunner } from '@tayzu/expressions';
 import {
+  createFormRunners,
   createWorkflowInputService,
   createWorkflowRouter,
   createWorkflowSecretService,
@@ -20,10 +21,12 @@ export interface WorkflowsHostOptions extends Pick<
 
 export function createWorkflowsHost({ pool, authz, readNames, keys }: WorkflowsHostOptions) {
   const jq = createJqRunner();
+  const forms = createFormRunners();
   const workflows = createWorkflowService({
     pool,
     authz,
     jq,
+    forms,
     blueprints: createBlueprintService({ pool, authz }),
     readNames,
   });
@@ -32,7 +35,9 @@ export function createWorkflowsHost({ pool, authz, readNames, keys }: WorkflowsH
   const inputs = createWorkflowInputService({ pool, authz, readNames });
   return {
     router: createWorkflowRouter({ workflows, inputs, secrets }),
-    /** Ends the thread that compiles the expressions of a definition. */
-    close: () => jq.close(),
+    /** Ends the threads that run jq. */
+    close: async () => {
+      await Promise.all([jq.close(), forms.close()]);
+    },
   };
 }

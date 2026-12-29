@@ -67,6 +67,12 @@ export {
   isCatalogError,
   withIssuePaths,
 } from './domain/errors.js';
+export {
+  checkEntityFilter,
+  type MatchQuery,
+  readMatchingIdentifiers,
+  readMatchingIdentifiersAsSystem,
+} from './service/entity-matches.js';
 export { type EntityInput, entityViewCheck } from './service/entity-view.js';
 export { type EntityValues, readEntityValues } from './service/entity-values.js';
 export { decodeCursor, encodeCursor, invalidCursor, UUID_PATTERN } from './domain/pagination.js';

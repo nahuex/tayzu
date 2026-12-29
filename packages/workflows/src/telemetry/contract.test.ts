@@ -25,6 +25,7 @@ const REASON = 'tayzu.workflow.reason';
 const QUEUE = 'tayzu.workflow.queue';
 const COUNT = 'tayzu.workflow.count';
 const LOG_OUTCOME = 'tayzu.workflows.log.outcome';
+const FORM_EXPRESSIONS = 'tayzu.workflow.form.expressions';
 const ACTOR = [TENANT, 'tayzu.actor.type', 'tayzu.actor.id'];
 
 const DESIGN_SPANS = [
@@ -52,6 +53,11 @@ const DESIGN_SPANS = [
     kind: 'operation',
     requiredAttributes: [...ACTOR, 'tayzu.catalog.operation'],
   })),
+  {
+    name: 'workflows.getForm',
+    kind: 'operation',
+    requiredAttributes: [...ACTOR, 'tayzu.catalog.operation', FORM_EXPRESSIONS],
+  },
   {
     name: 'workflows.run.execute',
     kind: 'worker',
@@ -100,6 +106,18 @@ const DESIGN_METRICS = [
     instrumentType: 'counter',
     unit: '{response}',
     attributes: [OUTCOME],
+  },
+  {
+    name: 'tayzu.workflows.form.failures',
+    instrumentType: 'counter',
+    unit: '{form}',
+    attributes: [REASON],
+  },
+  {
+    name: 'tayzu.workflows.form.refusals',
+    instrumentType: 'counter',
+    unit: '{launch}',
+    attributes: [REASON],
   },
   {
     name: 'tayzu.workflows.log.lines',
@@ -179,6 +197,7 @@ describe('the telemetry contract is the one of the design (10.3)', () => {
         QUEUE,
         COUNT,
         LOG_OUTCOME,
+        FORM_EXPRESSIONS,
       ].sort(),
     );
   });

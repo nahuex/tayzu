@@ -5,3 +5,4 @@ export { WorkflowPage } from './workflow-page.js';
 export { WorkflowRunPage } from './workflow-run-page.js';
 export { WorkflowSecretsPage } from './workflow-secrets-page.js';
 export { WorkflowsPage } from './workflows-page.js';
+export { CreateActions, EntityActions } from './offered-actions.js';

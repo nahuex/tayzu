@@ -129,6 +129,10 @@ export async function compileExpressions(
 
 export interface EvaluateLimits {
   readonly timeoutMs: number;
+  /** How long it waits to start, or as long as it takes. */
+  readonly queueMs?: number;
+  /** The `performance.now()` when its time is over, also when it started late. */
+  readonly endBy?: number;
   readonly maxBytes: number;
   /** When it starts, after those of others. Its time counts from there. */
   readonly onStart?: () => void;
@@ -142,7 +146,7 @@ export async function evaluateExpressions(
   codes: readonly string[],
   context: unknown,
   jq: JqRunner,
-  { timeoutMs, maxBytes, onStart }: EvaluateLimits,
+  { timeoutMs, queueMs, endBy, maxBytes, onStart }: EvaluateLimits,
 ): Promise<ReadonlyMap<string, EvaluatedExpression>> {
   const unique = [...new Set(codes)];
   if (unique.length === 0) return new Map();
@@ -151,6 +155,8 @@ export async function evaluateExpressions(
     program,
     objects: [context],
     timeoutMs,
+    queueMs,
+    endBy,
     maxObjectBytes: maxBytes,
     maxTotalBytes: maxBytes,
     onStart,

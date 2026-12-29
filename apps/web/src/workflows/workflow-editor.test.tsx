@@ -510,7 +510,6 @@ describe('the fields of a step', () => {
       'WORKFLOW_TRIGGER',
       'WORKFLOW_RUN_CONCLUDED_TRIGGER',
     ].map((type): Row => [type, 'Published', 'check', false, ['config', 'published']]),
-    ['SELF_SERVE_TRIGGER', 'Inputs (JSON)', 'json', JSON_VALUE, ['config', 'userInputs']],
     [
       'SELF_SERVE_TRIGGER',
       'Who can start it (JSON)',
@@ -536,7 +535,6 @@ describe('the fields of a step', () => {
     ['EVENT_TRIGGER', 'Blueprint', 'text', 'service', ['config', 'event', 'blueprintIdentifier']],
     ['EVENT_TRIGGER', 'Only when (JSON)', 'json', JSON_VALUE, ['config', 'condition']],
     ['SCHEDULE_TRIGGER', 'When (cron, UTC)', 'text', '0 3 * * *', ['config', 'cron']],
-    ['WORKFLOW_TRIGGER', 'Inputs (JSON)', 'json', JSON_VALUE, ['config', 'userInputs']],
     ['WORKFLOW_TRIGGER', 'What it gives (JSON)', 'json', JSON_VALUE, ['config', 'output']],
     [
       'WORKFLOW_RUN_CONCLUDED_TRIGGER',
@@ -639,6 +637,24 @@ describe('the fields of a step', () => {
         .reduce<Json>((at, name) => (at[name] ?? {}) as Json, sent.nodes[1] ?? {});
       expect(parent).not.toHaveProperty(path.at(-1) ?? '');
       expect(sent.nodes[1]).toMatchObject({ later: 1, config: { type, later: { kept: true } } });
+    },
+  );
+
+  it.each(['SELF_SERVE_TRIGGER', 'WORKFLOW_TRIGGER'])(
+    '%s shows a form that cannot be drawn as JSON',
+    async (type) => {
+      const user = userEvent.setup();
+      const userInputs = { properties: ['one'], later: 1 };
+      const panel = await openPanel(user, stepOf(type, { userInputs }));
+      const control = field(panel, 'Inputs (JSON)');
+      expect(JSON.parse((control as HTMLTextAreaElement).value)).toEqual(userInputs);
+      expect(
+        within(panel).queryByRole('list', { name: 'Fields of the form' }),
+      ).not.toBeInTheDocument();
+
+      const next = { properties: ['one', 'two'], later: 2 };
+      await fill(user, control, JSON.stringify(next));
+      expect(await saved(user)).toEqual(definitionOf([NOTIFY, stepOf(type, { userInputs: next })]));
     },
   );
 

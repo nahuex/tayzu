@@ -58,7 +58,13 @@ export function WorkflowsPage(): React.JSX.Element {
   const me = useMe();
   const canWrite = me !== undefined && isAdministrator(me);
   const query = useWorkflows();
-  const workflows = query.data?.pages.flatMap(({ items }) => items);
+  const workflows = query.data?.pages
+    .flatMap(({ items }) => items)
+    // Some are only offered in other places. Who administers them sees them all.
+    .filter(
+      ({ management, triggers }) =>
+        management !== null || triggers.some(({ isListed }) => isListed),
+    );
   return (
     <div className="flex w-full max-w-4xl flex-col gap-8 p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">

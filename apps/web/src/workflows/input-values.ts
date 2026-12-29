@@ -15,7 +15,8 @@ export interface Choice {
 /** What a control has. */
 export type Draft = string | boolean | readonly Choice[];
 
-export type InputProblem = 'required' | 'invalid';
+/** `failed`: the server could not work it out. */
+export type InputProblem = 'required' | 'invalid' | 'failed';
 
 /** What is sent. Empty and with no problem, it is not. */
 export type InputValue =
@@ -75,7 +76,7 @@ function textOf(value: unknown): string {
 }
 
 /** What a control has for `start`, or for nothing. */
-function draftOf(input: LaunchInput, start: unknown): Draft {
+export function draftOf(input: LaunchInput, start: unknown): Draft {
   const items: readonly unknown[] = Array.isArray(start) ? start : [start];
   const texts = items.map(textOf).filter((text) => text !== '');
   switch (kindOf(input)) {
@@ -174,22 +175,28 @@ const withoutSeconds = (value: unknown): unknown =>
 /** With the order of the names of an object, which nothing changes on the way. */
 const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/**
- * What a control starts with when there are values of another time: the one of its input, or nothing
- * when it does not fit it any more.
- */
-export function startFrom(input: LaunchInput, values: unknown): Draft {
-  const name = input.identifier;
-  if (typeof values !== 'object' || values === null || !Object.hasOwn(values, name)) {
-    return startOf(input);
-  }
-  const value = (values as Readonly<Record<string, unknown>>)[name];
+/** What a control has for `value`, or `undefined` when it cannot be a value of its input. */
+export function fittingDraft(input: LaunchInput, value: unknown): Draft | undefined {
   const draft = draftOf(input, value);
   const result = read(input, draft);
-  if (result.state !== 'value') return draftOf(input, undefined);
+  if (result.state !== 'value') return undefined;
   const isTime = kindOf(input) === 'date-time';
   const fits = isTime
     ? isSame(withoutSeconds(result.value), withoutSeconds(value))
     : isSame(result.value, value);
-  return fits ? draft : draftOf(input, undefined);
+  return fits ? draft : undefined;
+}
+
+/** What each control starts with when there are `values`, which are not trusted. */
+export function draftsFrom(inputs: readonly LaunchInput[], values: unknown): Map<string, Draft> {
+  const drafts = new Map<string, Draft>();
+  if (typeof values !== 'object' || values === null) return drafts;
+  for (const input of inputs) {
+    const name = input.identifier;
+    if (!Object.hasOwn(values, name)) continue;
+    const value = (values as Readonly<Record<string, unknown>>)[name];
+    // One that does not fit any more has nothing.
+    drafts.set(name, fittingDraft(input, value) ?? draftOf(input, undefined));
+  }
+  return drafts;
 }

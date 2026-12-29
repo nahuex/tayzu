@@ -1,5 +1,5 @@
 /** The types of node of a workflow and their options (006 design D2, D5, D6, D9; 055 design). */
-import { parseBlueprintIdentifier, parsePropertyIdentifier } from '@tayzu/catalog/pipeline';
+import { parsePropertyIdentifier } from '@tayzu/catalog/pipeline';
 
 import {
   type ExecuteWorkflowConfig,
@@ -11,7 +11,8 @@ import {
 } from './composition.js';
 import { isTooFrequent, nextTime, parseCron } from './cron.js';
 import { type InputConfig, MAX_WAIT_MINUTES, readInputNode } from './input-node.js';
-import { readUserInputs, type UserInputs } from './inputs.js';
+import { expressionsOfInputs, readUserInputs, type UserInputs } from './inputs.js';
+import { type Look, readLook, readOwnBlueprint } from './contexts.js';
 import { type People, readPeople } from './people.js';
 import { type Policy, readPolicy } from './policy.js';
 import {
@@ -86,7 +87,7 @@ export interface Permissions extends People {
   readonly policy?: Policy;
 }
 
-export interface SelfServeTriggerConfig {
+export interface SelfServeTriggerConfig extends Look {
   readonly type: 'SELF_SERVE_TRIGGER';
   readonly published: boolean;
   readonly userInputs?: UserInputs;
@@ -182,12 +183,6 @@ export interface WorkflowNode<Config extends NodeConfig = NodeConfig> {
 const NO_SECRETS = { secrets: false };
 const WITH_SECRETS = { secrets: true };
 
-function readOwnBlueprint(value: unknown, path: string): string {
-  const blueprint = parseBlueprintIdentifier(value, path);
-  if (blueprint.startsWith('_')) refuse(path, 'A system blueprint is not allowed here');
-  return blueprint;
-}
-
 function readPermissions(
   value: unknown,
   path: string,
@@ -204,19 +199,26 @@ function readPermissions(
 }
 
 function readSelfServeTrigger(value: unknown, path: string): SelfServeTriggerConfig {
-  const { published, userInputs, permissions } = readStructure(value, path, [
+  const { published, userInputs, permissions, ...look } = readStructure(value, path, [
     'type',
     'published',
     'userInputs',
     'permissions',
+    'contexts',
+    'variant',
+    'actionCardButtonText',
+    'executeActionButtonText',
   ]);
   const inputs =
-    userInputs === undefined ? undefined : readUserInputs(userInputs, `${path}/userInputs`);
+    userInputs === undefined
+      ? undefined
+      : readUserInputs(userInputs, `${path}/userInputs`, { isLive: true });
   return {
     type: 'SELF_SERVE_TRIGGER',
     published: readBoolean(published, `${path}/published`, true),
     ...(inputs !== undefined && { userInputs: inputs }),
     permissions: readPermissions(permissions, `${path}/permissions`, inputs),
+    ...readLook(look, path, inputs),
   };
 }
 
@@ -543,5 +545,8 @@ export function expressionsOfNode(node: WorkflowNode): readonly ExpressionAt[] {
   const { config } = node;
   if (config.type === 'EVENT_TRIGGER') return config.condition?.expressions ?? [];
   if (config.type === 'CONDITION') return config.outlets.map(({ expression }) => expression);
+  if (config.type === 'SELF_SERVE_TRIGGER' || config.type === 'WORKFLOW_TRIGGER') {
+    return expressionsOfInputs(config.userInputs);
+  }
   return expressionsInTemplates(templatesOf(node));
 }

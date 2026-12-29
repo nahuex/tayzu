@@ -72,6 +72,7 @@ describe('creating a workflow (task 4.1)', () => {
       lastProblem: null,
       skippedEvents: 0,
       definition,
+      forms: [{ identifier: 'form' }, { identifier: 'again', inputs: [] }],
     });
     expect(new Date(saved.createdAt).toISOString()).toBe(saved.createdAt);
     expect(await world.workflows.get(admin, { workflow: WORKFLOW })).toEqual(saved);
@@ -209,6 +210,52 @@ describe('creating a workflow (task 4.1)', () => {
       expect(await world.events()).toEqual({ security: [], written: [] });
     });
 
+    // 010 tasks 2.3 and 2.4.
+    it.each<[string, string, unknown, string]>([
+      [
+        'a property in the filter of a list',
+        '/dataset',
+        { combinator: 'and', rules: [{ property: MARKER, operator: '=', value: 'x' }] },
+        '/dataset/rules/0/property',
+      ],
+      [
+        'an operator that its property does not take, for a value that comes later',
+        '/dataset',
+        {
+          combinator: 'and',
+          rules: [
+            { property: '$title', operator: '=', value: 'x' },
+            {
+              property: '$createdAt',
+              operator: 'contains',
+              value: { jqQuery: '.trigger.by.user.email' },
+            },
+          ],
+        },
+        '/dataset/rules/1/operator',
+      ],
+    ])('A list of entities that cannot work: %s', async (_what, pointer, value, at) => {
+      const service = `${FORM}/userInputs/properties/service`;
+      const definition = changed(definitionOf(), service + pointer, value);
+      const given = await answer(world.workflows.create(admin, { definition }));
+
+      expect(given).toMatchObject({
+        code: 'CATALOG_VALIDATION_FAILED',
+        issues: [{ path: `/definition${service}${at}` }],
+      });
+      expect(JSON.stringify(given)).not.toContain(MARKER);
+      expect(await world.stored(admin.tenantId)).toEqual(NOTHING_STORED);
+    });
+
+    it('A form that is offered where a blueprint that does not exist is created', async () => {
+      const contexts = [{ on: 'CREATE_ENTITY', blueprintIdentifier: MARKER }];
+      const definition = definitionOf({ contexts });
+      expect(await answer(world.workflows.create(admin, { definition }))).toMatchObject({
+        code: 'CATALOG_VALIDATION_FAILED',
+        issues: [{ path: `/definition${FORM}/contexts/0/blueprintIdentifier` }],
+      });
+    });
+
     it('Over a limit', async () => {
       const triggers = Array.from({ length: 11 }, (_, index) => manual(`t-${String(index)}`));
       const create = world.workflows.create(admin, { definition: definitionOf({}, ...triggers) });
@@ -217,6 +264,74 @@ describe('creating a workflow (task 4.1)', () => {
       expect(world.seen.heldInJq).toEqual([]);
     });
   });
+});
+
+it('saves a form with everything of 010, as it was written', async () => {
+  const { admin } = await world.openTenant();
+  const fits = {
+    combinator: 'and',
+    rules: [{ property: '$title', operator: 'contains', value: { jqQuery: '.form.name' } }],
+  };
+  const text = { type: 'string' };
+  const definition = simple('answers', {
+    userInputs: {
+      properties: {
+        name: text,
+        service: { type: 'string', format: 'entity', blueprint: 'service', dataset: fits },
+      },
+      steps: [
+        { title: 'One', order: ['name'] },
+        {
+          title: 'Two',
+          order: ['service'],
+          validations: [{ constraint: '.form.service != null', message: 'Choose one' }],
+        },
+      ],
+    },
+    contexts: [
+      { on: 'ENTITY', userInput: 'service' },
+      { on: 'CREATE_ENTITY', blueprintIdentifier: 'service' },
+    ],
+    variant: 'ALERT',
+  });
+  expect(await world.workflows.create(admin, { definition })).toMatchObject({ definition });
+});
+
+it('gives the forms that are not published, with no expression of them (010 task 6.4)', async () => {
+  const { admin } = await world.openTenant();
+  const hidden = { jqQuery: `"${MARKER}"` };
+  const text = { type: 'string', title: 'Name' };
+  const form = {
+    published: false,
+    userInputs: {
+      properties: {
+        name: { ...text, default: hidden, visible: hidden, disabled: hidden, readOnly: hidden },
+        service: {
+          ...{ type: 'string', format: 'entity', blueprint: 'service' },
+          dataset: {
+            combinator: 'and',
+            rules: [{ property: '$title', operator: '=', value: hidden }],
+          },
+        },
+      },
+      order: ['name', 'service'],
+      validations: [{ constraint: hidden.jqQuery, message: 'Does not fit' }],
+    },
+  };
+  const definition = simple(WORKFLOW, form);
+  const inputs = [{ identifier: 'name' }, { identifier: 'service' }];
+
+  const made = await world.workflows.create(admin, { definition });
+  const changedOne = await world.workflows.update(admin, {
+    ...{ workflow: WORKFLOW, expectedVersion: 1 },
+    definition: { ...definition, title: 'Another title' },
+  });
+  const read = await world.workflows.get(admin, { workflow: WORKFLOW });
+
+  for (const { forms } of [made, changedOne, read]) {
+    expect(forms).toMatchObject([{ identifier: 'form', isLive: true, inputs }]);
+    for (const secret of [MARKER, 'jqQuery']) expect(JSON.stringify(forms)).not.toContain(secret);
+  }
 });
 
 describe('changing a workflow (task 4.2)', () => {
@@ -229,6 +344,7 @@ describe('changing a workflow (task 4.2)', () => {
     const saved = await update({ definition: next }, colleague);
 
     expect(saved).toMatchObject({ version: 2, title: 'Another title', definition: next });
+    expect(saved.forms).toMatchObject([{ identifier: 'form', inputs: [] }]);
     expect(saved.definition).not.toEqual(definition);
     expect(saved.createdAt).toBe(before.createdAt);
     expect(await world.workflows.get(admin, { workflow: WORKFLOW })).toEqual(saved);

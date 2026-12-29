@@ -23,26 +23,46 @@ export interface FilterScorecards {
   readonly resolved: ReadonlyMap<string, ResolvedScorecard>;
 }
 
+type ScorecardRows = Awaited<ReturnType<typeof selectBlueprintScorecards>>;
+
 /** Reads nothing for a filter that names none. */
-export async function loadFilterScorecards(
+export function loadFilterScorecards(
   { tx, authz, ctx }: { tx: NodePgDatabase; authz: CerbosClient; ctx: CatalogContext },
   blueprint: FilterBlueprint,
   filter: Filter,
+): Promise<FilterScorecards> {
+  return load({ tx, tenantId: ctx.tenantId }, blueprint, filter, async (rows) => {
+    const allowed = await callerMayEach(
+      authz,
+      ctx,
+      rows.map((row) => scorecardCheck('view', row.blueprint, row.identifier)),
+    );
+    return rows.filter((_, index) => allowed[index] === true);
+  });
+}
+
+/** Every one, for a filter that nobody asks for (010 design D5). */
+export function loadFilterScorecardsAsSystem(
+  from: { readonly tx: NodePgDatabase; readonly tenantId: string },
+  blueprint: FilterBlueprint,
+  filter: Filter,
+): Promise<FilterScorecards> {
+  return load(from, blueprint, filter, (rows) => Promise.resolve(rows));
+}
+
+async function load(
+  { tx, tenantId }: { readonly tx: NodePgDatabase; readonly tenantId: string },
+  blueprint: FilterBlueprint,
+  filter: Filter,
+  whatIsSeen: (rows: ScorecardRows) => Promise<ScorecardRows>,
 ): Promise<FilterScorecards> {
   // The database refuses some of the texts that are not an identifier.
   const names = scorecardsOf(filter).filter((name) => SCORECARD_IDENTIFIER_PATTERN.test(name));
   if (names.length === 0) return { find: () => undefined, resolved: new Map() };
 
-  const rows = await selectBlueprintScorecards(tx, ctx.tenantId, blueprint.identifier, names);
-  const allowed = await callerMayEach(
-    authz,
-    ctx,
-    rows.map((row) => scorecardCheck('view', row.blueprint, row.identifier)),
-  );
+  const rows = await selectBlueprintScorecards(tx, tenantId, blueprint.identifier, names);
   const visible = new Map(
-    rows
-      .filter((_, index) => allowed[index] === true)
-      .map(({ identifier, definition }) => [identifier, definition]),
+    (await whatIsSeen(rows)).map(({ identifier, definition }) => [identifier, definition]),
   );
   const now = new Date();
   return {

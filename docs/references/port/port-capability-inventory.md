@@ -208,7 +208,7 @@ assigned with confidence.
 | Workflow run context variables (`.workflow.*`,`.workflowRun.*`,`.workflowNodeRun.*`) | JQ/JSONata-addressable run metadata for tracing/audit | same | 006-workflow-engine-core |
 | Fetch catalog data mid-workflow | Webhook/action nodes pull related entities into the run | same | 006-workflow-engine-core (via 001's entity API) |
 | Org-level secrets store (`.secrets["name"]` in templates) | Reusable secret references in webhook/action templates | same | 006-workflow-engine-core |
-| Secret user-input type (server-managed AES-256-GCM or BYO RSA-hybrid client-side encryption) | Masked, encrypted self-service form field | `/user-inputs/secret.md` | 010-workflow-self-service-forms |
+| Secret user-input type (server-managed AES-256-GCM or BYO RSA-hybrid client-side encryption) | Masked, encrypted self-service form field | `/user-inputs/secret.md` | 059-workflow-secret-inputs |
 
 ## 15. Workflows — Self-service forms
 

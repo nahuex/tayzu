@@ -108,6 +108,7 @@ it('gives the text, the form and the buttons, and nothing of the run', async () 
         description: 'Why',
         required: true,
         reference: null,
+        sort: null,
       },
       {
         identifier: 'tickets',
@@ -115,6 +116,7 @@ it('gives the text, the form and the buttons, and nothing of the run', async () 
         description: null,
         required: false,
         reference: null,
+        sort: null,
       },
     ],
     buttons: BUTTONS,
