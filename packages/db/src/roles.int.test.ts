@@ -62,8 +62,10 @@ import { runMigrations } from './index.js';
 const CATALOG_TABLES = [
   'catalog_blueprint',
   'catalog_blueprint_layout',
+  'catalog_calculation_cursor',
   'catalog_change_event',
   'catalog_entity',
+  'catalog_entity_calculation',
   'catalog_entity_relation',
   'catalog_organization_appearance',
   'catalog_relation_definition',

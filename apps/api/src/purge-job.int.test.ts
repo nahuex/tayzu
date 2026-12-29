@@ -276,7 +276,7 @@ async function readMarker(tenantId: string): Promise<Marker | undefined> {
   return rows[0];
 }
 
-/** The tables of 047 (migration `0020`), 012 (`0024`) and 013 (`0025`), fixed literals. */
+/** The tables of 047 (migration `0020`), 012 (`0024`), 013 (`0025`) and 011 (`0027`), fixed literals. */
 const CUSTOMIZATION_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
@@ -285,6 +285,8 @@ const CUSTOMIZATION_TABLES = [
   'catalog_rule_result',
   'catalog_rule_result_cursor',
   'catalog_rule_result_walk',
+  'catalog_entity_calculation',
+  'catalog_calculation_cursor',
   'catalog_organization_appearance',
 ] as const;
 
@@ -301,6 +303,8 @@ async function customizationRows(tenantId: string): Promise<CustomizationRows> {
     catalog_rule_result: [],
     catalog_rule_result_cursor: [],
     catalog_rule_result_walk: [],
+    catalog_entity_calculation: [],
+    catalog_calculation_cursor: [],
     catalog_organization_appearance: [],
   };
   for (const table of CUSTOMIZATION_TABLES) {
@@ -323,7 +327,7 @@ async function seedAppearance(tenantId: string): Promise<void> {
   );
 }
 
-/** A layout, two views and a scorecard of a group with a result, and the appearance. */
+/** A layout, two views and a scorecard of a group with a result, a calculation, and the appearance. */
 async function seedCustomization(tenantId: string): Promise<void> {
   const actorId = `actor-${randomUUID()}`;
   await ownerQuery(
@@ -377,6 +381,18 @@ async function seedCustomization(tenantId: string): Promise<void> {
   );
   await ownerQuery(
     `insert into catalog_rule_result_cursor (tenant_id, last_seq, next_at) values ($1, 1, now())`,
+    [tenantId],
+  );
+  await ownerQuery(
+    `insert into catalog_entity_calculation
+       (tenant_id, entity_id, entity_version, basis, results, computed_at)
+     select tenant_id, id, 1, 'basis-1', '{}'::jsonb, now()
+       from catalog_entity where tenant_id = $1 limit 1`,
+    [tenantId],
+  );
+  await ownerQuery(
+    `insert into catalog_calculation_cursor (tenant_id, last_seq, passes, next_at)
+     values ($1, 1, '{}'::jsonb, now())`,
     [tenantId],
   );
   await seedAppearance(tenantId);
@@ -678,6 +694,8 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     catalog_rule_result: [],
     catalog_rule_result_cursor: [],
     catalog_rule_result_walk: [],
+    catalog_entity_calculation: [],
+    catalog_calculation_cursor: [],
     catalog_organization_appearance: [],
   };
 
@@ -698,6 +716,8 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     expect(before.catalog_rule_result).toHaveLength(1);
     expect(before.catalog_rule_result_cursor).toHaveLength(1);
     expect(before.catalog_rule_result_walk).toHaveLength(1);
+    expect(before.catalog_entity_calculation).toHaveLength(1);
+    expect(before.catalog_calculation_cursor).toHaveLength(1);
     expect(before.catalog_organization_appearance).toHaveLength(1);
 
     await purge(tenantId);

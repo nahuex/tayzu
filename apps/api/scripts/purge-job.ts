@@ -41,6 +41,8 @@ export type CatalogPurgeTable =
   | 'catalog_saved_view'
   | 'catalog_scorecard'
   | 'catalog_scorecard_group'
+  | 'catalog_entity_calculation'
+  | 'catalog_calculation_cursor'
   | 'catalog_rule_result'
   | 'catalog_rule_result_walk'
   | 'catalog_rule_result_cursor'
@@ -93,6 +95,14 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   { table: 'workflow', sql: 'delete from workflow where tenant_id = $1' },
   { table: 'workflow_event_cursor', sql: 'delete from workflow_event_cursor where tenant_id = $1' },
   { table: 'workflow_secret', sql: 'delete from workflow_secret where tenant_id = $1' },
+  {
+    table: 'catalog_entity_calculation',
+    sql: 'delete from catalog_entity_calculation where tenant_id = $1',
+  },
+  {
+    table: 'catalog_calculation_cursor',
+    sql: 'delete from catalog_calculation_cursor where tenant_id = $1',
+  },
   { table: 'catalog_rule_result', sql: 'delete from catalog_rule_result where tenant_id = $1' },
   {
     table: 'catalog_rule_result_walk',

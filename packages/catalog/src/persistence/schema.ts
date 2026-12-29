@@ -110,6 +110,8 @@ export const catalogBlueprint = pgTable(
     // The authored key order of `schema`, `statusSchema` and the relations, which
     // `jsonb` does not keep (047 design D1). Null on a row written before `0019`.
     displayOrder: jsonb('display_order'),
+    // The mirrors, the calculations and the aggregations (011 design D8). Null without them.
+    computed: jsonb('computed'),
   },
   (t) => [
     unique('catalog_blueprint_tenant_identifier_uq').on(t.tenantId, t.identifier),
@@ -628,6 +630,44 @@ export const catalogRuleResultCursor = pgTable(
   {
     tenantId: text('tenant_id').notNull().primaryKey(),
     lastSeq: bigint('last_seq', { mode: 'bigint' }).notNull(),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [tenantIsolationPolicy(t.tenantId)],
+);
+
+/** What the calculations of a blueprint gave for an entity, some seconds after its last change (011 design D4). */
+export const catalogEntityCalculation = pgTable(
+  'catalog_entity_calculation',
+  {
+    tenantId: text('tenant_id').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    /** The one that was read. A newer one means that the results are old. */
+    entityVersion: integer('entity_version').notNull(),
+    /** A hash of what gives a result. With another one, these are of an earlier definition. */
+    basis: text('basis').notNull(),
+    /** By the name of the calculation. */
+    results: jsonb('results').notNull(),
+    computedAt: timestamp('computed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_entity_calculation_pk', columns: [t.tenantId, t.entityId] }),
+    foreignKey({
+      name: 'catalog_entity_calculation_entity_fk',
+      columns: [t.tenantId, t.entityId],
+      foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
+    }).onDelete('cascade'),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** A tenant with calculations, and when it has its turn (011 design D4). */
+export const catalogCalculationCursor = pgTable(
+  'catalog_calculation_cursor',
+  {
+    tenantId: text('tenant_id').notNull().primaryKey(),
+    lastSeq: bigint('last_seq', { mode: 'bigint' }).notNull(),
+    /** By the id of the blueprint: its basis, how far a pass over it is, and when the next one is. */
+    passes: jsonb('passes').notNull(),
     nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
   },
   (t) => [tenantIsolationPolicy(t.tenantId)],

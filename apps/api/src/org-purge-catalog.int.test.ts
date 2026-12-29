@@ -25,6 +25,7 @@
  *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance'
  *   | 'catalog_scorecard' | 'catalog_scorecard_group'
  *   | 'catalog_rule_result' | 'catalog_rule_result_cursor' | 'catalog_rule_result_walk'
+ *   | 'catalog_entity_calculation' | 'catalog_calculation_cursor'
  *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration'
  *   | 'workflow_node_log' | 'workflow_response' | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
  *   | 'workflow_event_cursor' | 'workflow_secret';
@@ -81,7 +82,7 @@ import {
 } from './__fixtures__/workflow-rows.js';
 
 /**
- * The seven tenant tables of `0013`, the three of `0020` (047), the one of `0024` (012), the four of `0025` (013),
+ * The seven tenant tables of `0013`, the three of `0020` (047), the one of `0024` (012), the four of `0025` (013), the two of `0027` (011),
  * the four of `0021` (004), whose events belong to a tenant through its installation, and the seven of `0022` (006).
  */
 const TENANT_TABLES = [
@@ -99,6 +100,8 @@ const TENANT_TABLES = [
   'catalog_rule_result',
   'catalog_rule_result_cursor',
   'catalog_rule_result_walk',
+  'catalog_entity_calculation',
+  'catalog_calculation_cursor',
   'catalog_organization_appearance',
   ...INTEGRATION_TABLES,
   ...WORKFLOW_TABLES,
@@ -122,6 +125,8 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_rule_result: 1,
   catalog_rule_result_cursor: 1,
   catalog_rule_result_walk: 1,
+  catalog_entity_calculation: 1,
+  catalog_calculation_cursor: 1,
   catalog_organization_appearance: 1,
   ...SEEDED_INTEGRATION_ROWS,
   integration_entity: 3,
@@ -142,6 +147,7 @@ const RESTRICT_EDGES: readonly (readonly [TenantTable, TenantTable])[] = [
   ['catalog_rule_result', 'catalog_entity'],
   ['catalog_rule_result', 'catalog_scorecard'],
   ['catalog_rule_result_walk', 'catalog_scorecard'],
+  ['catalog_entity_calculation', 'catalog_entity'],
   ['catalog_scorecard', 'catalog_scorecard_group'],
   ['workflow_node_log', 'workflow_node_run'],
   ['workflow_response', 'workflow_node_run'],
@@ -295,6 +301,17 @@ async function seedTenantData(tenantId: string): Promise<void> {
     );
     await client.query(
       `insert into catalog_rule_result_cursor (tenant_id, last_seq, next_at) values ($1, 1, now())`,
+      [tenantId],
+    );
+    await client.query(
+      `insert into catalog_entity_calculation
+         (tenant_id, entity_id, entity_version, basis, results, computed_at)
+       values ($1, $2, 1, 'basis-1', '{}'::jsonb, now())`,
+      [tenantId, apiId],
+    );
+    await client.query(
+      `insert into catalog_calculation_cursor (tenant_id, last_seq, passes, next_at)
+       values ($1, 1, '{}'::jsonb, now())`,
       [tenantId],
     );
     await client.query(
