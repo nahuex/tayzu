@@ -479,9 +479,15 @@ export async function openEngineDatabase(): Promise<EngineDatabase> {
     },
 
     async close() {
-      // First, so a connection that a failed test kept does not leave the database behind.
-      await admin.query(`drop database if exists ${name} with (force)`);
+      // First, so a connection that a failed test kept does not leave the database behind. Not
+      // `with (force)`: it also signals an autovacuum, which has no user, and that is refused.
+      await admin.query(
+        `select pg_terminate_backend(pid) from pg_stat_activity
+          where datname = $1 and usename is not null`,
+        [name],
+      );
       await Promise.all(pools.map((pool) => pool.end()));
+      await admin.query(`drop database if exists ${name}`);
       await admin.end();
     },
   };
