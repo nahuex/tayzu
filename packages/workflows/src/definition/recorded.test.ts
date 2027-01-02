@@ -262,6 +262,40 @@ describe('What changed (015 task 2.3; spec "A token in a webhook")', () => {
     expect(JSON.stringify(record)).not.toContain('changed');
   });
 
+  it('one that has another identifier now is compared with the one that it takes the place of', () => {
+    const secret = (value: string) => ({ url: `${ADDRESS}${value}`, body: { note: value } });
+    const next = graph(
+      [trigger('form'), webhook('renamed', secret('b'))],
+      [link('form', 'renamed')],
+    );
+    const before = graph([trigger('form'), webhook('hook', secret('a'))], [link('form', 'hook')]);
+
+    expect(configOf(next, before)).toMatchObject({
+      url: { ...CHANGED, host: HOST },
+      body: { note: CHANGED },
+    });
+    const same = graph([trigger('form'), webhook('hook', secret('b'))], [link('form', 'hook')]);
+    expect(JSON.stringify(recorded(next, same))).not.toContain('changed');
+  });
+
+  it('one that has another identifier and another place has everything as changed', () => {
+    const one = webhook('one', { url: `${ADDRESS}1` });
+    const gone = webhook('gone', { url: `${ADDRESS}2` });
+    const renamed = webhook('renamed', { url: `${ADDRESS}3` });
+    const nodes = (...hooks: readonly Json[]) =>
+      graph(
+        [trigger('form'), ...hooks],
+        hooks.map(({ identifier }) => link('form', identifier as string)),
+      );
+
+    const record = recorded(nodes(renamed, one), nodes(one, gone));
+
+    expect(configOf(nodes(renamed, one), nodes(one, gone))).toMatchObject({
+      url: { ...CHANGED, host: HOST },
+    });
+    expect(JSON.stringify(record).match(/"changed"/g)).toHaveLength(1);
+  });
+
   it('a node that had another type is a new webhook', () => {
     const asEntity = changed(previous, '/nodes/1', {
       identifier: 'hook',

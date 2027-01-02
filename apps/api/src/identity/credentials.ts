@@ -472,6 +472,14 @@ export async function rotateCredential(args: {
             },
           });
         }
+        // It can be revoked and not turned off, and then nobody can use it any more (015 D2).
+        const wasRevoked = revoked.has(old.id);
+        if (!wasRevoked && (await readRevokedIdsOn(lockClient, args.tenantId)).has(old.id)) {
+          await args.audit?.after(
+            personOf(args.tenantId, args.adminId),
+            credentialRevoked(old.id, old.name ?? ''),
+          );
+        }
         throw error;
       }
       emitIdentityEvent({

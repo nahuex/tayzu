@@ -72,10 +72,14 @@ function parseChoices<Choice extends string>(
   return chosen;
 }
 
+const FIRST_INSTANT = Date.UTC(1970);
+const LAST_INSTANT = Date.UTC(9998);
+
 function parseInstant(value: unknown, path: string): Date {
   const instant = new Date(typeof value === 'string' && INSTANT.test(value) ? value : NaN);
   if (Number.isNaN(instant.getTime())) invalidField(path, 'Must be a date and time of ISO 8601');
-  return instant;
+  // PostgreSQL does not take every year of ISO 8601, and nothing changed outside these ones.
+  return new Date(Math.min(Math.max(instant.getTime(), FIRST_INSTANT), LAST_INSTANT));
 }
 
 function parseAuthor(value: unknown): Pick<Principal, 'type' | 'id'> {

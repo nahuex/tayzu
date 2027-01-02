@@ -96,19 +96,38 @@ function nodesOf(definition: unknown): readonly unknown[] {
   return Array.isArray(nodes) ? nodes : [];
 }
 
+/**
+ * The webhook that each one of `definition` was. One that is not there any more can have another
+ * identifier now, and then the log cannot be silent about its values: it is the one in the same
+ * place, and with none there, every value is another one.
+ */
+function webhookBefore(
+  definition: unknown,
+  previous: unknown,
+): (node: Structure, index: number) => unknown {
+  const nodes = nodesOf(previous);
+  const before = new Map(
+    nodes.filter(isWebhook).map((node) => [fieldOf(node, 'identifier'), node]),
+  );
+  const kept = new Set(nodesOf(definition).map((node) => fieldOf(node, 'identifier')));
+  const gone = new Set(
+    [...before].filter(([identifier]) => !kept.has(identifier)).map(([, node]) => node),
+  );
+  return (node, index) => {
+    const same = before.get(node.identifier);
+    if (same !== undefined) return same;
+    if (gone.size === 0) return NOTHING;
+    return gone.has(nodes[index]) ? nodes[index] : undefined;
+  };
+}
+
 /** `definition` as it was sent. With `previous`, each hidden value says whether it is another one. */
 export function toRecorded(definition: unknown, previous?: unknown): object {
-  const before = new Map(
-    nodesOf(previous)
-      .filter(isWebhook)
-      .map((node) => [fieldOf(node, 'identifier'), node]),
-  );
+  const beforeOf = webhookBefore(definition, previous);
   return {
     ...(definition as object),
-    nodes: nodesOf(definition).map((node) =>
-      isStructure(node) && isWebhook(node)
-        ? hideWebhook(node, before.get(node.identifier) ?? NOTHING)
-        : node,
+    nodes: nodesOf(definition).map((node, index) =>
+      isStructure(node) && isWebhook(node) ? hideWebhook(node, beforeOf(node, index)) : node,
     ),
   };
 }

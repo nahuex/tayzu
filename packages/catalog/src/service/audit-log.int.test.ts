@@ -405,6 +405,20 @@ describe('The filters (015 task 3.2; design D5)', () => {
     }
   });
 
+  it('dates before and after every change, and of years that PostgreSQL does not take', async () => {
+    const { change, ids } = newTenant();
+    const id = await change({ at: daysAgo(1) });
+    const everything = [
+      ['0000-01-01T00:00:00Z', '9999-12-31T23:59:59-14:00'],
+      ['0001-01-01T00:00:00Z', '9999-12-31T23:59:59Z'],
+    ] as const;
+    for (const [from, to] of everything) {
+      expect(await ids({ from, to })).toEqual([id]);
+      expect(await ids({ from: to })).toEqual([]);
+      expect(await ids({ to: from })).toEqual([]);
+    }
+  });
+
   it('What somebody did in a week', async () => {
     const { change, record, pages } = newTenant();
     const [from, to] = [daysAgo(14), daysAgo(7)];

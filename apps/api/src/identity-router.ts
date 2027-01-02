@@ -970,6 +970,11 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                 ),
               );
               span.setAttributes({ 'tayzu.identity.invitation.id': invitation.id });
+              // Now and not at the end: it stays when its message cannot be sent.
+              await audit?.after(
+                personOf(tenantId, adminId),
+                invitationCreated({ id: invitation.id, email: input.email }, input.role),
+              );
               for (const previous of earlier) {
                 const now = await options.authRepository.invitationById(tenantId, previous.id);
                 if (now?.status === 'pending') continue;
@@ -1007,10 +1012,6 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                 'tayzu.tenant.id': tenantId,
                 'tayzu.identity.invitation.mutation': 'created',
               });
-              await audit?.after(
-                personOf(tenantId, adminId),
-                invitationCreated({ id: invitation.id, email: input.email }, input.role),
-              );
               return { invitationId: invitation.id };
             }),
         }),
@@ -1316,6 +1317,8 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
             }
             for (const account of sso) await adapter.deleteAccount(account.id);
             if (sso.length === 0) return;
+            // Now and not at the end: it stays when the sessions cannot be ended.
+            await audit?.afterOfMember(callerOf(context), accountUnlinked(userId));
             // Q86: a session issued through the link must not outlive it.
             const sessions = await adapter.listSessions(userId);
             await adapter.deleteUserSessions(userId);
@@ -1327,7 +1330,6 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
               });
             }
             emitAdminLinkEvent('unlinked', context);
-            await audit?.afterOfMember(callerOf(context), accountUnlinked(userId));
           },
         }),
       },

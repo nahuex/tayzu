@@ -872,6 +872,64 @@ describe('What has its record in its transaction (015 task 2.4; design D2, D3, Q
   }, 60_000);
 });
 
+// ---- what stays although the operation fails later ------------------------------------------------
+
+/** A change that a later failure of its operation does not undo has its record. */
+describe('What stays when the rest of its operation fails (015 task 5.3; design D2, T1)', () => {
+  it('the account that an administrator unlinked, when its sessions cannot be ended', async () => {
+    const admin = await newAdmin();
+    const person = await newMember(admin);
+    await done(link(admin, person));
+    const rows = await rowsOf(admin);
+    broken = (text, values) =>
+      /from\s+"auth"\."session"/i.test(text) &&
+      !/^insert/i.test(text) &&
+      values.includes(person.userId);
+
+    const { status } = await call(admin.cookie, 'DELETE', `/users/${person.email}/sso-account`);
+
+    expect([status, await ssoAccountsOf(person.userId)]).toEqual([500, []]);
+    expect((await rowsOf(admin)).slice(rows.length).map(recordOf)).toEqual([
+      record(admin, 'deleted', ['sso_account', person.userId, person.email], LINKED, null),
+    ]);
+  }, 60_000);
+
+  it('an invitation whose message cannot be prepared', async () => {
+    const admin = await newAdmin();
+    const email = newEmail('invited');
+    broken = (text, values) =>
+      /^insert\s+into\s+"auth"\."verification"/i.test(text) &&
+      values.some((value) => String(value).startsWith('invitation-accept:'));
+
+    const { status } = await call(admin.cookie, 'POST', '/users/invitations', {
+      email,
+      role: 'member',
+    });
+
+    expect(status).toBe(500);
+    const [row] = await rowsOf(admin);
+    const id = row?.resource_id ?? '';
+    expect((await rowsOf(admin)).map(recordOf)).toEqual([
+      record(admin, 'created', ['invitation', id, email], null, { ...PENDING, role: 'member' }),
+    ]);
+    expect(await invitationState(id)).toBe('pending');
+  }, 60_000);
+
+  it('the old credential, which a rotation revoked and could not turn off', async () => {
+    const admin = await newAdmin();
+    const { id, name } = await newCredential(admin);
+    const rows = await rowsOf(admin);
+    broken = (text, values) => /^update\s+"auth"\."api_?key"/i.test(text) && values.includes(id);
+
+    const { status } = await call(admin.cookie, 'POST', `/credentials/${id}/rotate`);
+
+    expect([status, await isRevoked(id)]).toEqual([500, true]);
+    expect((await rowsOf(admin)).slice(rows.length).map(recordOf)).toEqual([
+      record(admin, 'updated', ['credential', id, name], ACTIVE, { state: 'revoked' }),
+    ]);
+  }, 60_000);
+});
+
 // ---- what leaves none ----------------------------------------------------------------------------
 
 describe('What leaves no record (015 task 2.4; design D2, D3)', () => {
