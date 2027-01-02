@@ -43,6 +43,7 @@ import {
   type ScorecardLevel,
   type ScorecardRule,
 } from '../domain/scorecard.js';
+import { appendAuditEvent } from '../persistence/audit-events.js';
 import { selectBlueprintRow, type BlueprintRow } from '../persistence/blueprints-repository.js';
 import {
   isForeignKeyViolationCode,
@@ -65,6 +66,7 @@ import {
 import { callerMay, callerMayEach } from './caller-may.js';
 import { planEntityList } from './entity-list-plan.js';
 import { loadFilterBlueprint } from './filter-blueprints.js';
+import { scorecardRecord } from './audit-records.js';
 import {
   defineCatalogOperation,
   inputString,
@@ -513,6 +515,11 @@ export function createScorecardService({
         updated_by_type: actor.type,
         updated_by_id: actor.id,
       };
+      await appendAuditEvent(tx, ctx, {
+        ...scorecardRecord(row),
+        action: 'created',
+        after: definition,
+      });
       // Whoever may create one in a blueprint may change it: the policy looks at the same things.
       return { output: toOutput(row, true), audit: auditOf('created', row) };
     },
@@ -552,6 +559,12 @@ export function createScorecardService({
         updated_by_type: actor.type,
         updated_by_id: actor.id,
       };
+      await appendAuditEvent(tx, ctx, {
+        ...scorecardRecord(row),
+        action: 'updated',
+        before: current.definition,
+        after: definition,
+      });
       return { output: toOutput(row, true), audit: auditOf('updated', row) };
     },
   });
@@ -566,6 +579,11 @@ export function createScorecardService({
       const row = await requireScorecard(tx, ctx, input, { forUpdate: true });
       assertOwn(row);
       await deleteScorecardRow(tx, ctx.tenantId, row.id);
+      await appendAuditEvent(tx, ctx, {
+        ...scorecardRecord(row),
+        action: 'deleted',
+        before: row.definition,
+      });
       return { output: undefined, audit: auditOf('deleted', row) };
     },
   });

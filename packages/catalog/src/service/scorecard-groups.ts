@@ -33,6 +33,7 @@ import {
   type ScorecardQuery,
   type ScorecardRule,
 } from '../domain/scorecard.js';
+import { appendAuditEvent } from '../persistence/audit-events.js';
 import { selectBlueprintRow, type BlueprintRow } from '../persistence/blueprints-repository.js';
 import { isForeignKeyViolationCode, pgErrorInfo } from '../persistence/db-errors.js';
 import {
@@ -180,6 +181,18 @@ function toOutput(
     canUpdate,
   };
 }
+
+const recordOf = ({ identifier, definition }: ScorecardGroupRow) => ({
+  kind: 'scorecard_group',
+  id: identifier,
+  name: definition.title,
+});
+
+/** A group is one document with its scorecards, which have no record of their own (015 design D2). */
+const contentOf = (
+  definition: ScorecardGroupRow['definition'],
+  members: readonly GroupScorecardRow[],
+): object => ({ ...definition, scorecards: members.map((member) => member.definition) });
 
 const auditOfGroup = (mutation: MutationKind, row: ScorecardGroupRow): CatalogMutationAudit => ({
   mutation,
@@ -419,6 +432,11 @@ export function createScorecardGroupService({
       const members = scorecards;
       const audits = await writeMembers(tx, ctx, { group: row, members, blueprints, now });
       const written = await selectGroupScorecards(tx, tenantId, row.id);
+      await appendAuditEvent(tx, ctx, {
+        ...recordOf(row),
+        action: 'created',
+        after: contentOf(definition, written),
+      });
       // Whoever may create one may change it: the policy looks at the same things.
       const output = toOutput(row, written, true);
       return { output, audit: [auditOfGroup('created', row), ...audits] };
@@ -455,6 +473,7 @@ export function createScorecardGroupService({
       const { definition, scorecards: members } = parsed;
       const version = current.version + 1;
       await updateScorecardGroup(tx, { tenantId, id: current.id, definition, version, now, actor });
+      const replaced = await selectGroupScorecards(tx, tenantId, current.id);
       const audits = await writeMembers(tx, ctx, { group: current, members, blueprints, now });
       const row: ScorecardGroupRow = {
         ...current,
@@ -465,6 +484,12 @@ export function createScorecardGroupService({
         updated_by_id: actor.id,
       };
       const written = await selectGroupScorecards(tx, tenantId, row.id);
+      await appendAuditEvent(tx, ctx, {
+        ...recordOf(row),
+        action: 'updated',
+        before: contentOf(current.definition, replaced),
+        after: contentOf(definition, written),
+      });
       const output = toOutput(row, written, true);
       return { output, audit: [auditOfGroup('updated', row), ...audits] };
     },
@@ -481,6 +506,11 @@ export function createScorecardGroupService({
       const row = await requireGroup(tx, ctx.tenantId, input, { forUpdate: true });
       const members = await selectGroupScorecards(tx, ctx.tenantId, row.id);
       await deleteScorecardGroup(tx, ctx.tenantId, row.id);
+      await appendAuditEvent(tx, ctx, {
+        ...recordOf(row),
+        action: 'deleted',
+        before: contentOf(row.definition, members),
+      });
       const audits = members.map((member) => auditOfScorecard('deleted', member));
       return { output: undefined, audit: [auditOfGroup('deleted', row), ...audits] };
     },

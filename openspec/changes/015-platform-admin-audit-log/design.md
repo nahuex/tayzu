@@ -44,9 +44,10 @@ API gives more rows. The history of an entity is for whoever can read it.
   because many operations have more than one transaction.
 - **Right after** for what Better Auth writes. If it fails, the change stays, and a log event and a metric say so (T1).
 - **A test has every route that changes something**, and fails for one with no record and no exemption written down.
-- A change that is refused, and one that changes nothing, leave no record. What does not compare today (layout, appearance, blueprint)
-  compares before it adds one.
-- What goes with a blueprint that is deleted (its layout, views, scorecards and permissions) is named in the record of the blueprint.
+- A change that is refused leaves no record, and nor does one of `audit_event` that changes nothing. A blueprint that is saved again
+  with the same definition has a row today, and the page says that nothing changed.
+- What goes with a blueprint that is deleted (its layout, shared views, scorecards and permissions) has a record each, as deleted.
+- A group of scorecards has one record with its scorecards in it, and not one for each.
 
 ### D3. What a record has, and what it never has
 
@@ -54,6 +55,8 @@ API gives more rows. The history of an entity is for whoever can read it.
 - **Never a secret**: a secret of a workflow, a signing key and a credential have their name or id, and "it changed".
 - **What somebody wrote by hand in a webhook of a workflow** (a header, the query of an address, the body) can be a token. It is
   stored as hidden, with "it changed", and only the names of the secrets it uses are there.
+  A hidden value is `{ "hidden": true }`, and `"changed": true` is in the one after when it is another. It has the host of the
+  address and the names of the secrets. The links of the step and its variables are hidden too: they are written the same way.
 - Of an entity, the row before is the previous one of the same kind and the same entity.
 - What is answered is a list of known fields, never the row. The cause of a run is not in it, because `060` decided that nobody sees it, nor is the trace.
 - Calculated values are not in the history: nobody writes them.
@@ -75,6 +78,9 @@ API gives more rows. The history of an entity is for whoever can read it.
 - A search reads 90 days at a time. With fewer rows than a page, the answer has them, says up to when it looked, and has a cursor to go on.
 - Two indexes on `catalog_change_event` (Q7): one by person, only for the rows with a person, so that a sync does not pay for it, and
   one of the changes of blueprints. The history of an entity and the filter by blueprint have theirs already.
+- **A page has at most 1 MiB of values** and at least one record: two values of 256 KiB in 200 records would be 100 MB.
+- The person of the filter is the one who did it, or on behalf of whom. Any other author (a workflow, an integration) is by its type and id.
+- A timer that ends, the results of the rules and the entity of a workflow are not in the log: they are no change of somebody.
 - Dates need no index: `seq` grows with them, so the two ends of a period are found with a search by halves over the primary key,
   with an hour of margin, and the date of each row is compared again.
 
@@ -102,6 +108,7 @@ guide of retention says so.
 | Span | `catalog.audit_log.list`, `catalog.audit_log.of_entity` | By the pipeline |
 | Span attribute | `tayzu.catalog.result.count`, `tayzu.catalog.audit_log.filters` | How many rows, and the names of the filters |
 | Metric | `tayzu.audit.write_failures` | Counter, `{failure}`, by kind: a record of D2 that was not written |
+| Log event | `catalog.audit.write_failed` | Error, with the tenant and the kind: the same record |
 | Log event | `catalog.audit.log_read` | Who read, and the names of the filters |
 
 ## Risks
@@ -126,3 +133,8 @@ guide of retention says so.
 | Q8 | The actions of `audit_event` | `created`, `updated` and `deleted`, as in Port. A step of its own (approved, cancelled, rotated) is in the state of `after` |
 | Q9 | Checkpoint 3 (2026-12-29) | Approved: migration `0031` (the table `audit_event` and the two indexes of `catalog_change_event`) and the Cerbos policy `audit_log` |
 | Q10 | The code of Tayzu that acts as `system` | The policy allows it, because it has the role of an administrator. It asks for nothing here, and no route builds that context |
+| Q11 | Exceptions that end on their own | No record when their time passes, or when a new request takes the place of one nobody answered: nobody decided it |
+| Q12 | A scorecard of a group, in a blueprint that is deleted | It has its own record then, because the group stays and nothing else would say that it went |
+| Q13 | What a person, a credential and the organization have | The state of each step: `pending`, `cancelled`, `accepted`; `active`, `rotated`, `revoked`; `reset`; `deletion_requested`. The name of an invitation, an account and a second factor is the email (T3). The identifier that Visma Connect gives to a person is not there |
+| Q14 | What the deletion of the organization takes | One record, of the request. Its credentials and invitations have none, because all of them end. A rotation is one record too, of the old credential with the id of the new one |
+| Q15 | The API | `POST /v1/audit-log/search` and `GET /v1/blueprints/{blueprint}/entities/{entity}/history`. People and teams are kinds of their own, and not entities. The fields that changed are compared when it is read, because an upsert stores a fixed list |

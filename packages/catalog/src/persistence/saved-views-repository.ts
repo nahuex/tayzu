@@ -77,6 +77,20 @@ export async function selectSavedViewRows(
   return result.rows;
 }
 
+/** The shared views of a blueprint, by name. */
+export async function selectSharedViewRows(
+  tx: NodePgDatabase,
+  tenantId: string,
+  blueprintId: string,
+): Promise<SavedViewRow[]> {
+  const { rows } = await tx.execute<SavedViewRow>(sql`
+    ${SELECT_SAVED_VIEW}
+    where v.tenant_id = ${tenantId} and v.blueprint_id = ${blueprintId} and v.owner_id is null
+    order by v.name
+  `);
+  return rows;
+}
+
 /** Whose views are counted together: one owner's, or the shared ones of the blueprint. */
 export interface SavedViewOwnerKey {
   readonly tenantId: string;

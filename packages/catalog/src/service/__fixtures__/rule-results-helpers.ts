@@ -363,7 +363,8 @@ export async function openResultsWorld() {
       /** Every number of the catalog, in order. */
       seqs: async (): Promise<number[]> => {
         const { rows } = await owner.query<{ seq: string }>(
-          'select seq from catalog_change_event where tenant_id = $1 order by seq',
+          `select seq from catalog_change_event where tenant_id = $1
+            union all select seq from audit_event where tenant_id = $1 order by seq`,
           [tenantId],
         );
         return rows.map(({ seq }) => Number(seq));

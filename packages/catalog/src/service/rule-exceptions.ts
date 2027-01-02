@@ -32,6 +32,7 @@ import {
   parseExceptionRequest,
   stateAt,
 } from '../domain/rule-exception.js';
+import { appendAuditEvent } from '../persistence/audit-events.js';
 import { selectBlueprintRow } from '../persistence/blueprints-repository.js';
 import { selectEntityRow } from '../persistence/entities-repository.js';
 import {
@@ -460,6 +461,14 @@ export function createRuleExceptionService({
         askedBy,
         askedFor: onBehalfOf && { type: onBehalfOf.type, id: onBehalfOf.id },
       });
+      await appendAuditEvent(tx, ctx, {
+        action: 'created',
+        kind: 'rule_exception',
+        id,
+        name: rule,
+        blueprint,
+        after: { state: 'waiting', until: until.toISOString(), reason, scorecard, entity },
+      });
       const where = { id, blueprint, scorecard_id: row.id, entity_id: own.id };
       return {
         output: { id, state: 'waiting' },
@@ -532,6 +541,15 @@ export function createRuleExceptionService({
           state: to,
           decidedBy: to === 'withdrawn' ? undefined : { type: actor.type, id: actor.id },
           now,
+        });
+        await appendAuditEvent(tx, ctx, {
+          action: 'updated',
+          kind: 'rule_exception',
+          id: row.id,
+          name: row.rule,
+          blueprint: row.blueprint,
+          before: { state: from },
+          after: { state: to },
         });
         return {
           output: { id: row.id, state: to },

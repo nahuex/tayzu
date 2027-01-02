@@ -47,12 +47,12 @@ export interface ChangeEventInput {
  * `db.transaction(async (tx) => ...)` (drizzle-orm's node-postgres driver)
  * hands its callback, and nothing this module does not use.
  */
-interface ChangeEventTransaction {
+export interface ChangeEventTransaction {
   execute(query: SQL): Promise<{ rows: readonly Record<string, unknown>[] }>;
 }
 
 /** Assigns the next per-tenant `seq`, inserting the counter row on first write. */
-async function nextSeq(tx: ChangeEventTransaction, tenantId: string): Promise<bigint> {
+export async function nextSeq(tx: ChangeEventTransaction, tenantId: string): Promise<bigint> {
   const result = await tx.execute(sql`
     insert into catalog_tenant_sequence (tenant_id, last_seq)
     values (${tenantId}, 1)

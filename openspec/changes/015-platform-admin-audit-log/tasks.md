@@ -11,9 +11,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 - [x] 2.1 _(setup)_ Migration `0031`: `audit_event`, and the indexes of `catalog_change_event` after the measurement of T2. Verify: up, down
       and up again, append-only, the isolation, the purge, the measurement in Resolved decisions, and **Checkpoint 3**.
-- [ ] 2.2 The records of the catalog (D1, D2, D3). Verify: each kind, one that is refused, one that fails, one that changes nothing, a
+- [x] 2.2 The records of the catalog (D1, D2, D3). Verify: each kind, one that is refused, one that fails, one that changes nothing, a
       personal view, over 256 KiB, on behalf of somebody, a blueprint with what goes with it, and `seq` in both tables with writes at the same time.
-- [ ] 2.3 Workflows and integrations. Verify: each kind, a secret and a signing key without their value, a literal in each part of a
+- [x] 2.3 Workflows and integrations. Verify: each kind, a secret and a signing key without their value, a literal in each part of a
       webhook, that `_workflow` is not twice, and that the workflows still see every change.
 - [ ] 2.4 Invitations, credentials, linked accounts and the second factor (D2). Verify: each one, and a record that cannot be written.
 - [ ] 2.5 Every route that changes something has a record or an exemption (D2). Verify: the list, over the three contracts and the identity one.
