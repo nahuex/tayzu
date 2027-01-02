@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 
 import { CatalogError } from '@tayzu/catalog';
 import {
+  appendAuditEvent,
+  type AuditEventRecord,
   type CatalogContext,
   type CatalogErrorIssue,
   checkEntityFilter,
@@ -22,6 +24,7 @@ import {
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 import { ExpressionError } from '@tayzu/expressions';
+import { drizzle } from 'drizzle-orm/node-postgres';
 
 import { nextTime, parseCron } from '../definition/cron.js';
 import { type NodeConfig, RULE_RESULT } from '../definition/nodes.js';
@@ -35,6 +38,7 @@ import {
   type WorkflowDefinition,
 } from '../definition/parse.js';
 import { refuse } from '../definition/read.js';
+import { toRecorded } from '../definition/recorded.js';
 import { compileExpressions } from '../definition/template.js';
 import { lockTenantWorkflows, type PoolClient } from '../persistence/database.js';
 import { hasRunInProgress } from '../persistence/runs-repository.js';
@@ -330,6 +334,20 @@ export function defineWriteOperations(options: WorkflowServiceOptions) {
     if (audit !== undefined) emitAuditMutationLog(ctx, audit);
   }
 
+  /** The last write of its transaction. `_workflow` is its entity, and is not in the log too. */
+  const record = (
+    client: PoolClient,
+    ctx: CatalogContext,
+    { identifier, title }: Pick<WorkflowRow, 'identifier' | 'title'>,
+    change: Pick<AuditEventRecord, 'action' | 'before' | 'after'>,
+  ) =>
+    appendAuditEvent(drizzle(client), ctx, {
+      kind: 'workflow',
+      id: identifier,
+      name: title,
+      ...change,
+    });
+
   const create = defineCatalogOperation<CreateWorkflowInput, WorkflowDetail>({
     ...common,
     name: 'create',
@@ -356,7 +374,15 @@ export function defineWriteOperations(options: WorkflowServiceOptions) {
         if (!(await insertWorkflow(client, tenantId, workflow, actor))) {
           throw new CatalogError('CATALOG_ALREADY_EXISTS', 'Workflow already exists');
         }
-        return saveVersion(client, ctx, workflow, { definition, previous: NO_PREVIOUS });
+        const saved = await saveVersion(client, ctx, workflow, {
+          definition,
+          previous: NO_PREVIOUS,
+        });
+        await record(client, ctx, workflow, {
+          action: 'created',
+          after: toRecorded(workflow.definition),
+        });
+        return saved;
       });
       announce(ctx, entity);
       emitSecurityEvent('catalog.security.workflow_changed', ctx);
@@ -411,6 +437,11 @@ export function defineWriteOperations(options: WorkflowServiceOptions) {
         await updateWorkflow(client, tenantId, workflow, actor);
         const saved = await saveVersion(client, ctx, workflow, { definition, previous });
         await deleteUnusedVersions(client, tenantId, current.id);
+        await record(client, ctx, workflow, {
+          action: 'updated',
+          before: toRecorded(current.definition),
+          after: toRecorded(workflow.definition, current.definition),
+        });
         return saved;
       });
       announce(ctx, entity);
@@ -453,6 +484,10 @@ export function defineWriteOperations(options: WorkflowServiceOptions) {
             identifier: row.identifier,
           });
           await deleteWorkflow(client, tenantId, row.id);
+          await record(client, ctx, row, {
+            action: 'deleted',
+            before: toRecorded(row.definition),
+          });
           return deleted;
         },
         { statementTimeoutMs: DELETE_TIMEOUT_MS },

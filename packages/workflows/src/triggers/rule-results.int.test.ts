@@ -238,8 +238,9 @@ describe('5.4 who has a place', () => {
         await publish(tenantId);
       }
 
-      // After it, the first save writes the entity of the workflow, which is of a system blueprint.
-      const own = how === 'create' ? 1n : 0n;
+      // After it, each save writes its record of the audit log, and the first one also the entity of
+      // the workflow, which is of a system blueprint.
+      const own = how === 'create' ? 2n : 1n;
       const last = BigInt(await world.lastSeq(tenantId));
       expect((await world.storedResults(tenantId)).place).toBe(String(last - own));
     },
@@ -308,7 +309,9 @@ describe('5.4 who has a place', () => {
       await breakRule(tenantId);
 
       await publishAgain(tenantId, { condition: BROKEN }, 2);
-      expect((await world.storedResults(tenantId)).place).toBe(await world.lastSeq(tenantId));
+      // The last number is the one of its record in the audit log.
+      const last = BigInt(await world.lastSeq(tenantId));
+      expect((await world.storedResults(tenantId)).place).toBe(String(last - 1n));
       await refresh();
       await read();
 

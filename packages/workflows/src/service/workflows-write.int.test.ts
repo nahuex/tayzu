@@ -463,14 +463,14 @@ describe('changing a workflow (task 4.2)', () => {
     };
 
     await from.create(admin, { definition: first });
-    const saved = await world.lastSeq(tenantId);
+    const saved = await world.lastChangeSeq(tenantId);
     expect(await places()).toEqual([saved, new Date('2030-01-01T08:00:00Z')]);
 
     await world.addBlueprint(tenantId, 'release');
     now = '2030-01-03T00:00:00Z';
     await from.update(admin, { workflow: WORKFLOW, definition: second, expectedVersion: 1 });
 
-    const afterSeq = what.endsWith('keep') ? saved : await world.lastSeq(tenantId);
+    const afterSeq = what.endsWith('keep') ? saved : await world.lastChangeSeq(tenantId);
     expect(await places()).toEqual([afterSeq, new Date(nextAt)]);
   });
 });

@@ -245,21 +245,20 @@ export async function updateMappingRow(
 
 /**
  * Makes it active again, with the same version: the version is only of the mapping. It also locks
- * the row, so two requests for a sync go one after the other. False when it is not there.
+ * the row, so two requests for a sync go one after the other. Gives it as it was, if it is there.
  */
 export async function activateIntegration(
   client: PoolClient,
   tenantId: string,
   id: string,
   actor: Actor,
-): Promise<boolean> {
-  const { rows } = await client.query<{ state: string }>(
-    'select state from integration where tenant_id = $1 and id = $2 for no key update',
+): Promise<Pick<IntegrationRow, 'state' | 'account_name'> | undefined> {
+  const { rows } = await client.query<Pick<IntegrationRow, 'state' | 'account_name'>>(
+    'select state, account_name from integration where tenant_id = $1 and id = $2 for no key update',
     [tenantId, id],
   );
   const [found] = rows;
-  if (found === undefined) return false;
-  if (found.state !== 'active') {
+  if (found !== undefined && found.state !== 'active') {
     await client.query(
       `update integration
           set state = 'active', updated_at = now(), updated_by_type = $3, updated_by_id = $4
@@ -267,7 +266,7 @@ export async function activateIntegration(
       [tenantId, id, actor.type, actor.id],
     );
   }
-  return true;
+  return found;
 }
 
 /**
@@ -292,15 +291,22 @@ export async function isSyncTooSoon(
   return rows[0]?.too_soon === true;
 }
 
+/** What the audit log has of an integration. */
+export type RecordedIntegration = Pick<
+  IntegrationRow,
+  'id' | 'kind' | 'title' | 'account_name' | 'mapping'
+>;
+
 /** Its runs and the record of its entities go with it, and the entities stay (Q7). */
 export async function deleteIntegration(
   client: PoolClient,
   tenantId: string,
   id: string,
-): Promise<boolean> {
-  const { rowCount } = await client.query(
-    'delete from integration where tenant_id = $1 and id = $2',
+): Promise<RecordedIntegration | undefined> {
+  const { rows } = await client.query<RecordedIntegration>(
+    `delete from integration where tenant_id = $1 and id = $2
+     returning id, kind, title, account_name, mapping`,
     [tenantId, id],
   );
-  return rowCount === 1;
+  return rows[0];
 }

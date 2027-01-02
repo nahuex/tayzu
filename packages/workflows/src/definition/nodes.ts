@@ -328,6 +328,9 @@ function readCondition(value: unknown, path: string): ConditionConfig {
   };
 }
 
+/** The host of an address, as it is written in it. */
+export const writtenHost = (address: string): string | undefined => ADDRESS.exec(address)?.[1];
+
 function readAddress(value: unknown, path: string): { url: Template; host: string } {
   const url = readTemplate(value, path, WITH_SECRETS);
   const [first] = url.parts;

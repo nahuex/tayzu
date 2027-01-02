@@ -12,9 +12,14 @@ import { withTenantTransaction } from '@tayzu/db';
 
 import { MappingError } from '../mapping/mapping-error.js';
 import { type Mapping, mappingRefusal, parseMapping } from '../mapping/parse.js';
-import { selectIntegration, updateMappingRow } from '../persistence/integrations-repository.js';
+import {
+  type IntegrationRow,
+  selectIntegration,
+  updateMappingRow,
+} from '../persistence/integrations-repository.js';
 import type { PoolClient } from '../queue/database.js';
 import { requestRun } from '../queue/queue.js';
+import { recordIntegration } from './audit-records.js';
 import {
   integrationCheck,
   integrationIdOf,
@@ -72,10 +77,11 @@ async function requireVersion(
   tenantId: string,
   id: string,
   version: number,
-): Promise<void> {
+): Promise<IntegrationRow> {
   const row = await selectIntegration(client, tenantId, id);
   if (row === undefined) throw integrationNotFound();
   if (row.version !== version) throw versionConflict();
+  return row;
 }
 
 export function defineMappingOperation({
@@ -116,6 +122,7 @@ export function defineMappingOperation({
     const { tenantId, actor } = ctx;
     const { id, version } = change;
     return withTenantTransaction(pool, ctx, async (client) => {
+      const current = await requireVersion(client, tenantId, id, version);
       const updated = await updateMappingRow(client, tenantId, change, actor).catch(
         throwMappedWriteError,
       );
@@ -124,6 +131,11 @@ export function defineMappingOperation({
         throw versionConflict();
       }
       await requestRun(client, { tenantId, integrationId: id, requestedBy: actor });
+      await recordIntegration(client, ctx, current, {
+        action: 'updated',
+        before: { mapping: current.mapping },
+        after: { mapping: change.mapping },
+      });
       return readIntegration(client, tenantId, id);
     });
   }

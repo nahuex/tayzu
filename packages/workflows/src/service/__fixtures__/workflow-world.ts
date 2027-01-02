@@ -653,10 +653,10 @@ export function openWorkflowWorld() {
         [tenantId, workflow],
       ),
 
-    /** The number of the last event of the catalog. */
-    async lastSeq(tenantId: string): Promise<unknown> {
-      const text = 'select last_seq from catalog_tenant_sequence where tenant_id = $1';
-      return (await rows(text, [tenantId]))[0]?.['last_seq'];
+    /** The number of the last change of the catalog, without the records of `audit_event`. */
+    async lastChangeSeq(tenantId: string): Promise<unknown> {
+      const text = 'select max(seq) as seq from catalog_change_event where tenant_id = $1';
+      return (await rows(text, [tenantId]))[0]?.['seq'];
     },
 
     /** Runs `save` with a connection that breaks. It must fail, and the break must happen. */
