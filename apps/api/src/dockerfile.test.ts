@@ -119,8 +119,8 @@ interface ImagePin {
  */
 const BUILD_IMAGE: ImagePin = {
   repository: 'node',
-  tag: '22.23.5-trixie-slim',
-  digest: 'sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64',
+  tag: '22.24.0-trixie-slim',
+  digest: 'sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298',
 };
 const RUNTIME_IMAGE: ImagePin = {
   repository: 'gcr.io/distroless/nodejs22-debian13',

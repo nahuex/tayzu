@@ -5,7 +5,7 @@
 # /out. The runtime stage is distroless (no shell, npm or pnpm) and receives nothing but
 # /out and the web build. Both bases are pinned by digest (task 1.2); Dependabot bumps them.
 
-FROM node:22.23.5-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS build
+FROM node:22.24.0-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298 AS build
 WORKDIR /repo
 
 # pnpm comes from the root package.json's `packageManager` pin, hash checked by corepack.
