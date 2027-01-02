@@ -68,6 +68,8 @@ const GIVEN = {
   statusValues: STATUS_VALUES,
 };
 const TODAY = ['Details', 'Related', 'Scorecards', 'Runs'];
+/** Always the last one (015 design D6, Q16). */
+const HISTORY = 'History';
 
 beforeEach(() => {
   stubBrowser();
@@ -83,7 +85,15 @@ describe('the tabs of the pages', () => {
     await openAt(ENTITY_PATH, GIVEN);
     await findPanel('Details');
 
-    expect(tabNames()).toEqual([...TODAY, 'Guide', 'Runbook', 'API', 'Events', 'Last report']);
+    expect(tabNames()).toEqual([
+      ...TODAY,
+      'Guide',
+      'Runbook',
+      'API',
+      'Events',
+      'Last report',
+      HISTORY,
+    ]);
   });
 
   it('have their title in Spanish', async () => {
@@ -97,6 +107,7 @@ describe('the tabs of the pages', () => {
       'API',
       'Eventos',
       'Último informe',
+      'Historial',
     ]);
   });
 
@@ -104,7 +115,7 @@ describe('the tabs of the pages', () => {
     await openAt(ENTITY_PATH, { ...GIVEN, values: { tier: 'gold' }, statusValues: {} });
     await findPanel('Details');
 
-    expect(tabNames()).toEqual(TODAY);
+    expect(tabNames()).toEqual([...TODAY, HISTORY]);
     expect(await findDetail('Runbook')).toHaveTextContent('No value');
     expect(within(await findDetail('Runbook')).queryByRole('link')).toBeNull();
   });
@@ -286,7 +297,7 @@ describe('Markdown that has no tab', () => {
     });
 
     expect(within(await findDetail('Notes')).getByText('whole').tagName).toBe('STRONG');
-    expect(tabNames()).toEqual(TODAY);
+    expect(tabNames()).toEqual([...TODAY, HISTORY]);
   });
 
   it('is whole in "Details" when Tayzu works it out', async () => {
@@ -302,6 +313,6 @@ describe('Markdown that has no tab', () => {
     });
 
     expect((await screen.findByText('whole', {}, WAIT)).tagName).toBe('STRONG');
-    expect(tabNames()).toEqual(TODAY);
+    expect(tabNames()).toEqual([...TODAY, HISTORY]);
   });
 });

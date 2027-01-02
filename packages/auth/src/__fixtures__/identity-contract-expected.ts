@@ -197,6 +197,9 @@ export const EXPECTED_METRICS: readonly ExpectedMetric[] = [
     name: 'tayzu.identity.email.provider_failures',
     attributes: ['tayzu.identity.email.template', 'tayzu.identity.email.failure_class'],
   },
+  // 015 (design D2, T1, "Observability contract": "Counter, `{failure}`, by kind"): one per record of
+  // `audit_event` that was not written after its change. No email, name or error.
+  { name: 'tayzu.audit.write_failures', attributes: [TENANT, 'tayzu.audit.kind'] },
 ];
 
 const STATUS_TAIL = [
@@ -206,6 +209,12 @@ const STATUS_TAIL = [
 ] as const;
 
 export const EXPECTED_LOG_EVENTS: readonly ExpectedLogEvent[] = [
+  // 015 (design T1): the record of a change that was not written.
+  {
+    name: 'catalog.audit.write_failed',
+    severity: 'ERROR',
+    attributes: [TENANT, 'tayzu.audit.kind'],
+  },
   {
     name: 'catalog.audit.invitation_created',
     severity: 'INFO',
@@ -733,4 +742,6 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'permanent_rejection',
     'other',
   ],
+  // 015 design D2: the kinds whose record is written right after the change.
+  'tayzu.audit.kind': ['credential', 'invitation', 'second_factor', 'sso_account'],
 };

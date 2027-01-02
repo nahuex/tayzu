@@ -9,6 +9,7 @@ import type { Pool } from 'pg';
 import { parseAppearance, type OrganizationAppearance } from '../domain/appearance.js';
 import { invalidField, isRecord } from '../domain/customization-document.js';
 import { CatalogError } from '../domain/errors.js';
+import { appendAuditEvent } from '../persistence/audit-events.js';
 import {
   insertAppearanceRow,
   selectAppearanceRow,
@@ -127,6 +128,13 @@ export function createAppearanceService({
       };
       if (current) await updateAppearanceRow(tx, row);
       else await insertAppearanceRow(tx, row).catch(throwMappedInsertError);
+      await appendAuditEvent(tx, ctx, {
+        action: current ? 'updated' : 'created',
+        kind: 'appearance',
+        id: APPEARANCE_RESOURCE_ID,
+        ...(current && { before: appearanceFromRow(current) }),
+        after: appearance,
+      });
 
       return {
         // This caller was just allowed to update it.

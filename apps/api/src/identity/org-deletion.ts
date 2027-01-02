@@ -13,6 +13,7 @@ import { revokeMachineCredential } from '@tayzu/auth/machine-credentials';
 import { withTenantTransaction } from '@tayzu/db';
 import type { Pool } from 'pg';
 
+import { deletionRequested, type IdentityAudit, personOf } from './audit-records.js';
 import type { AuthRepository } from './auth-repository.js';
 import { readAllApiKeys } from './credentials.js';
 import type { NoticeDispatcher } from './notices.js';
@@ -41,6 +42,8 @@ export interface RequestOrgDeletionOptions {
   readonly auth: AuthInstance;
   /** The `tayzu_app` pool: the marker and the revocation list are written through it. */
   readonly appPool: Pool;
+  /** The record of the request, in the transaction of its marker (015 design D2). */
+  readonly audit?: IdentityAudit | undefined;
   readonly authRepository: AuthRepository;
   /** Cancels one pending invitation of the tenant the way `043` does (reason `org_deletion`). */
   readonly cancelInvitation: (invitationId: string) => Promise<void>;
@@ -81,7 +84,13 @@ async function recordPendingMarker(options: RequestOrgDeletionOptions): Promise<
     );
     const insertedRow = inserted.rows[0];
     if (insertedRow !== undefined) {
-      return { purgeAfter: new Date(insertedRow.purge_after).toISOString(), inserted: true };
+      const purgeAfter = new Date(insertedRow.purge_after).toISOString();
+      await options.audit?.within(
+        client,
+        personOf(tenantId, options.actorId),
+        deletionRequested(tenantId, purgeAfter),
+      );
+      return { purgeAfter, inserted: true };
     }
     const pending = await client.query<{ purge_after: Date }>(
       `select purge_after from tenant_deletion_marker

@@ -45,6 +45,7 @@ import { assertReservedAccess, type ReservedOperationKind } from '../domain/rese
 import { parseSafeInput } from '../domain/safe-parse.js';
 import type { RelationDefinition } from '../domain/relation-definition.js';
 import type { ValidatorCacheKey } from '../domain/validator-cache.js';
+import { appendAuditEvent } from '../persistence/audit-events.js';
 import { appendChangeEvent } from '../persistence/change-events.js';
 import {
   deleteBlueprintRow,
@@ -84,6 +85,7 @@ import {
   type ComputedBlueprints,
   type ComputedPropertyOutput,
 } from './computed-blueprints.js';
+import { readAttached } from './audit-records.js';
 import { defineCatalogOperation, inputString } from './pipeline.js';
 import { getCachedSpecValidator, getCachedStatusValidator } from './schema-validator-cache.js';
 
@@ -981,11 +983,13 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
 
       const tx = drizzle(client);
       await lockBlueprintsOf(tx, ctx.tenantId);
-      const row = await selectBlueprintRow(tx, ctx.tenantId, input.identifier);
+      // Nothing of it is added between what is read here and its end.
+      const row = await selectBlueprintRow(tx, ctx.tenantId, input.identifier, { forUpdate: true });
       if (!row) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
 
       const { relations } = await loadRelations(tx, ctx.tenantId, row.id);
       const snapshot = buildSnapshot(toParsedDefinition(row, relations), row.version);
+      const attached = await readAttached(tx, ctx.tenantId, row);
 
       const candidates = await selectBlueprintEntityIdentifiers(
         tx,
@@ -1023,6 +1027,9 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
         snapshot,
         traceId,
       });
+      for (const record of attached) {
+        await appendAuditEvent(tx, ctx, { ...record, action: 'deleted' });
+      }
 
       blueprintMutationsCounter.add(1, {
         'tayzu.tenant.id': ctx.tenantId,

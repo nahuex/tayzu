@@ -4,6 +4,8 @@
  */
 import { CatalogError } from '@tayzu/catalog';
 import {
+  appendAuditEvent,
+  type AuditEventRecord,
   type AuthorizationDeclaration,
   type CatalogContext,
   defineCatalogOperation,
@@ -12,6 +14,7 @@ import {
   parseObject,
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
+import { drizzle } from 'drizzle-orm/node-postgres';
 
 import { definitionsOf, namesOf } from '../definition/parse.js';
 import { createSigningKey } from '../nodes/signature.js';
@@ -19,6 +22,7 @@ import { lockTenantWorkflows, type PoolClient } from '../persistence/database.js
 import {
   countOtherSecrets,
   deleteSecret,
+  hasSecret,
   saveSecret,
   type SecretRow,
   selectPublishedWith,
@@ -130,6 +134,26 @@ async function assertNotUsed(client: PoolClient, tenantId: string, name: string)
   }
 }
 
+const HIDDEN = { value: { hidden: true } };
+
+/** Only its name, and that it changed: nobody can tell whether it is the same value again. */
+async function record(
+  client: PoolClient,
+  ctx: CatalogContext,
+  { kind, name }: Omit<SecretPlace, 'tenantId'>,
+  action: AuditEventRecord['action'],
+): Promise<void> {
+  await appendAuditEvent(drizzle(client), ctx, {
+    action,
+    ...(kind === 'secret'
+      ? { kind: 'workflow_secret', id: name, name }
+      : { kind: 'workflow_signing_key', id: 'signing_key' }),
+    ...(action !== 'created' && { before: HIDDEN }),
+    ...(action === 'created' && { after: HIDDEN }),
+    ...(action === 'updated' && { after: { value: { ...HIDDEN.value, changed: true } } }),
+  });
+}
+
 export function createWorkflowSecretService({
   pool,
   authz,
@@ -163,7 +187,10 @@ export function createWorkflowSecretService({
       if ((await countOtherSecrets(client, whole)) >= MAX_SECRETS) {
         limitExceeded('workflowSecrets.maxPerTenant', 'The organization has too many secrets');
       }
-      return saveSecret(client, whole, locked, actor);
+      const isNew = !(await hasSecret(client, whole));
+      const row = await saveSecret(client, whole, locked, actor);
+      await record(client, ctx, place, isNew ? 'created' : 'updated');
+      return row;
     });
   }
 
@@ -217,6 +244,7 @@ export function createWorkflowSecretService({
           if (!(await deleteSecret(client, { tenantId, kind: 'secret', name }))) {
             throw new CatalogError('CATALOG_NOT_FOUND', 'Secret does not exist');
           }
+          await record(client, ctx, { kind: 'secret', name }, 'deleted');
         });
         emitSecurityEvent('catalog.security.workflow_secret_deleted', ctx);
         return undefined;

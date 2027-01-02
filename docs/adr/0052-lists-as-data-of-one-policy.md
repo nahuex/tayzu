@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-29
-- **Change**: [`014-governance-and-policy-simulation`](../../openspec/changes/014-governance-and-policy-simulation/design.md) (design D1 to D5;
+- **Change**: [`014-governance-and-policy-simulation`](../../openspec/changes/archive/2026-12-29-014-governance-and-policy-simulation/design.md) (design D1 to D5;
   Resolved decisions Q1 to Q14)
 
 ## Context

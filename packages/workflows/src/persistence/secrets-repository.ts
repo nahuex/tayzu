@@ -49,6 +49,18 @@ export async function countOtherSecrets(
  * The time is the one of the row and not the one of the transaction, which can wait before it: a
  * step that started meanwhile has the value of before (007 design D4).
  */
+/** The caller holds `lockTenantWorkflows`, so nobody adds it meanwhile. */
+export async function hasSecret(
+  client: PoolClient,
+  { tenantId, kind, name }: SecretPlace,
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    'select 1 from workflow_secret where tenant_id = $1 and kind = $2 and name = $3',
+    [tenantId, kind, name],
+  );
+  return rowCount === 1;
+}
+
 export async function saveSecret(
   client: PoolClient,
   { tenantId, kind, name }: SecretPlace,

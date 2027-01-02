@@ -22,6 +22,7 @@ import { CatalogError } from '../domain/errors.js';
 import { TEAM_BLUEPRINT_IDENTIFIER, USER_BLUEPRINT_IDENTIFIER } from '../domain/identifiers.js';
 import { type CatalogLimits, defaultCatalogLimits } from '../domain/limits.js';
 import { parseSafeInput } from '../domain/safe-parse.js';
+import { appendAuditEvent } from '../persistence/audit-events.js';
 import {
   selectPermissionsRow,
   writePermissionsRow,
@@ -33,6 +34,7 @@ import {
 } from '../persistence/blueprints-repository.js';
 import { findEntityIdsByIdentifiers } from '../persistence/entities-repository.js';
 import { loadBlueprintDefinition } from './blueprints.js';
+import { permissionsRecord } from './audit-records.js';
 import { defineCatalogOperation } from './pipeline.js';
 import {
   type GetPermissionsInput,
@@ -300,6 +302,12 @@ export function createBlueprintPermissionsService({
         version,
         now: new Date(),
         actor: ctx.actor,
+      });
+      await appendAuditEvent(tx, ctx, {
+        action: current ? 'updated' : 'created',
+        ...permissionsRecord(blueprint.identifier),
+        ...(current && { before: current.permissions as object }),
+        after: document,
       });
       return {
         output: { permissions: document, version, unknown },

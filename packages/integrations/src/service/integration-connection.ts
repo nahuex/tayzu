@@ -20,6 +20,7 @@ import {
   lockTenantIntegrations,
 } from '../persistence/integrations-repository.js';
 import { requestRun } from '../queue/queue.js';
+import { contentOf, recordIntegration } from './audit-records.js';
 import { integrationCheck, type IntegrationServiceOptions } from './integration-operation.js';
 import { type IntegrationWithMappingOutput, readIntegration } from './integration-output.js';
 import { emitSecurityEvent } from './security-events.js';
@@ -108,9 +109,14 @@ export function defineConnectionOperations({
           limitExceeded('integrations.maxPerTenant', 'The organization has too many integrations');
         }
         const { mapping } = github.defaults;
-        const row = { id, kind: 'github', title: 'GitHub', mapping, ...installation };
+        const row = { id, kind: 'github' as const, title: 'GitHub', mapping, ...installation };
         await insertIntegration(client, tenantId, row, actor);
         await requestRun(client, { tenantId, integrationId: id, requestedBy: actor });
+        const recorded = { ...row, account_name: installation.accountName };
+        await recordIntegration(client, ctx, recorded, {
+          action: 'created',
+          after: contentOf(recorded),
+        });
         return await readIntegration(client, tenantId, id);
       });
     } catch (error: unknown) {

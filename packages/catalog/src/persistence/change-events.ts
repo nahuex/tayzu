@@ -2,13 +2,13 @@
  * Change-event appender (design D4, D9; spec "Actor attribution and change
  * events"; task 5.4).
  *
- * `appendChangeEvent` assigns a per-tenant, gap-free `seq` with
+ * `appendChangeEvent` assigns the next `seq` of the tenant with
  * `INSERT ... ON CONFLICT (tenant_id) DO UPDATE ... RETURNING last_seq`
  * (design D9's "insert on first write" form of the documented
  * `UPDATE ... RETURNING`), then inserts one row into `catalog_change_event`
  * with that `seq`. Both statements run in the caller-supplied transaction
  * `tx`, so a rollback of `tx` undoes both the sequence bump and the event
- * insert, leaving the tenant's committed sequence gap-free (spec: "Append
+ * insert, so no number is lost (spec: "Append
  * exactly one change event per affected resource, in the same transaction").
  *
  * `catalog_change_event` is append-only: a `BEFORE UPDATE OR DELETE` row
@@ -47,12 +47,12 @@ export interface ChangeEventInput {
  * `db.transaction(async (tx) => ...)` (drizzle-orm's node-postgres driver)
  * hands its callback, and nothing this module does not use.
  */
-interface ChangeEventTransaction {
+export interface ChangeEventTransaction {
   execute(query: SQL): Promise<{ rows: readonly Record<string, unknown>[] }>;
 }
 
 /** Assigns the next per-tenant `seq`, inserting the counter row on first write. */
-async function nextSeq(tx: ChangeEventTransaction, tenantId: string): Promise<bigint> {
+export async function nextSeq(tx: ChangeEventTransaction, tenantId: string): Promise<bigint> {
   const result = await tx.execute(sql`
     insert into catalog_tenant_sequence (tenant_id, last_seq)
     values (${tenantId}, 1)
@@ -71,7 +71,8 @@ async function nextSeq(tx: ChangeEventTransaction, tenantId: string): Promise<bi
 
 /**
  * Appends one row to `catalog_change_event` inside `tx`, with a fresh,
- * per-tenant gap-free `seq`. Returns the assigned `seq`.
+ * per-tenant `seq`. Returns the assigned `seq`. `audit_event` takes its own from the same counter
+ * (015 design D1), so this table alone can have gaps, and `seq` is the order of the commits.
  */
 export async function appendChangeEvent(
   tx: ChangeEventTransaction,

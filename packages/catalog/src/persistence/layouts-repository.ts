@@ -77,11 +77,11 @@ export async function deleteLayoutRow(
   tx: NodePgDatabase,
   tenantId: string,
   blueprintId: string,
-): Promise<number | undefined> {
-  const result = await tx.execute<{ version: number }>(sql`
+): Promise<LayoutRow | undefined> {
+  const result = await tx.execute<LayoutRow>(sql`
     delete from catalog_blueprint_layout
     where tenant_id = ${tenantId} and blueprint_id = ${blueprintId}
-    returning version
+    returning layout, version
   `);
-  return result.rows[0]?.version;
+  return result.rows[0];
 }

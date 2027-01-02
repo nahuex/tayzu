@@ -1,10 +1,9 @@
 /** Which runs are listed (007 design D5, D9). It is all in the address. */
 import { useSearch, useRouter } from '@tanstack/react-router';
-import { useId, type ReactNode } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 import {
@@ -15,6 +14,8 @@ import {
 } from '../app/search-params.js';
 import { isAdministrator } from '../app/session-gate.js';
 import { useMe } from '../app/use-me.js';
+import { startOfDay } from '../lib/start-of-day.js';
+import { FilterChoice, FilterDay } from '../settings/filter-fields.js';
 
 import type { RunsFilter } from './workflow-queries.js';
 
@@ -25,13 +26,6 @@ const NO_FILTER = {
   from: undefined,
   to: undefined,
 } as const satisfies RunsSearch;
-
-/** The start of a day in the time zone of the browser, which is the one of every date of the page. */
-function startOfDay(day: string, daysLater: number): string {
-  const date = new Date(`${day}T00:00`);
-  date.setDate(date.getDate() + daysLater);
-  return date.toISOString();
-}
 
 export interface RunsFilterState {
   readonly search: RunsSearch;
@@ -65,69 +59,6 @@ export function useRunsFilter(): RunsFilterState {
   };
 }
 
-function Choice<Value extends string>(props: {
-  readonly label: string;
-  readonly value: Value | undefined;
-  readonly options: readonly (readonly [Value, string])[];
-  readonly onChange: (value: Value | undefined) => void;
-}): React.JSX.Element {
-  const { t } = useTranslation('workflows');
-  const id = useId();
-  return (
-    <FilterField id={id} label={props.label}>
-      <select
-        id={id}
-        className="h-9 rounded-md border bg-background px-2 text-sm"
-        value={props.value ?? ''}
-        onChange={(event) => {
-          props.onChange(props.options.find(([value]) => value === event.target.value)?.[0]);
-        }}
-      >
-        <option value="">{t('filter.any')}</option>
-        {props.options.map(([value, text]) => (
-          <option key={value} value={value}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </FilterField>
-  );
-}
-
-function FilterField(props: {
-  readonly id: string;
-  readonly label: string;
-  readonly children: ReactNode;
-}): React.JSX.Element {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={props.id}>{props.label}</Label>
-      {props.children}
-    </div>
-  );
-}
-
-function Day(props: {
-  readonly label: string;
-  readonly value: string | undefined;
-  readonly onChange: (day: string | undefined) => void;
-}): React.JSX.Element {
-  const id = useId();
-  return (
-    <FilterField id={id} label={props.label}>
-      <Input
-        id={id}
-        type="date"
-        className="w-auto"
-        value={props.value ?? ''}
-        onChange={(event) => {
-          props.onChange(event.target.value === '' ? undefined : event.target.value);
-        }}
-      />
-    </FilterField>
-  );
-}
-
 export function RunsFilterFields({
   filter,
 }: {
@@ -139,30 +70,32 @@ export function RunsFilterFields({
   const mineId = useId();
   return (
     <div role="group" aria-label={t('filter.title')} className="flex flex-wrap items-end gap-4">
-      <Choice
+      <FilterChoice
         label={t('filter.state')}
+        any={t('filter.any')}
         value={search.state}
         options={RUN_STATES.map((state) => [state, t(`run.state.${state}`)])}
         onChange={(state) => {
           change({ state });
         }}
       />
-      <Choice
+      <FilterChoice
         label={t('filter.trigger')}
+        any={t('filter.any')}
         value={search.trigger}
         options={TRIGGER_TYPES.map((type) => [type, t(`filter.startedBy.${type}`)])}
         onChange={(trigger) => {
           change({ trigger });
         }}
       />
-      <Day
+      <FilterDay
         label={t('filter.from')}
         value={search.from}
         onChange={(from) => {
           change({ from });
         }}
       />
-      <Day
+      <FilterDay
         label={t('filter.to')}
         value={search.to}
         onChange={(to) => {

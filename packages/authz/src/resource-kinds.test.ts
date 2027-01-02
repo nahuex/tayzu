@@ -66,4 +66,9 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS.team).toBe('team');
     expect(RESOURCE_KINDS.user).toBe('user');
   });
+
+  /** `015-platform-admin-audit-log` task 3.2 (design D4): one resource for each organization. */
+  it('has the audit_log kind', () => {
+    expect(RESOURCE_KINDS).toHaveProperty('auditLog', 'audit_log');
+  });
 });

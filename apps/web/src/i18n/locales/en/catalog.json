@@ -276,7 +276,8 @@
       "details": "Details",
       "related": "Related",
       "scorecards": "Scorecards",
-      "runs": "Runs"
+      "runs": "Runs",
+      "history": "History"
     },
     "page": {
       "open": "Open {{title}}",
@@ -366,6 +367,93 @@
       "forbidden": "You do not have permission to view this entity.",
       "server": "The entity could not be loaded. Try again later.",
       "rateLimited": "Too many requests. Wait a moment and try again."
+    }
+  },
+  "history": {
+    "title": "Audit log",
+    "description": "Who changed what in the organization, the newest first.",
+    "loading": "Loading the changes…",
+    "list": "Changes",
+    "empty": "There are no changes yet.",
+    "noMatch": "No change matches these filters.",
+    "more": "Load more",
+    "searchedUntil": "No more changes since {{date}}.",
+    "older": "Search older changes",
+    "filter": {
+      "title": "Filters",
+      "any": "Any",
+      "kind": "Kind",
+      "action": "Action",
+      "blueprint": "Blueprint",
+      "identifier": "Identifier",
+      "from": "From",
+      "to": "To",
+      "clear": "Clear filters"
+    },
+    "kind": {
+      "blueprint": "Blueprint",
+      "entity": "Entity",
+      "person": "Person",
+      "team": "Team",
+      "blueprint_permissions": "Permissions",
+      "layout": "Layout",
+      "saved_view": "View",
+      "appearance": "Appearance",
+      "scorecard": "Scorecard",
+      "scorecard_group": "Scorecard group",
+      "rule_exception": "Exception",
+      "workflow": "Workflow",
+      "workflow_secret": "Workflow secret",
+      "workflow_signing_key": "Signing key",
+      "integration": "Integration",
+      "invitation": "Invitation",
+      "credential": "Credential",
+      "sso_account": "Linked account",
+      "second_factor": "Second factor",
+      "organization": "Organization"
+    },
+    "action": {
+      "created": "Created",
+      "updated": "Changed",
+      "deleted": "Deleted"
+    },
+    "author": {
+      "user": "Person {{name}}",
+      "agent": "Agent {{name}}",
+      "integration": "Integration {{name}}",
+      "system": "System {{name}}",
+      "workflow": "Workflow {{name}}",
+      "onBehalfOf": "{{author}}, on behalf of {{person}}",
+      "only": "Only what {{name}} did",
+      "doneBy": "Done by {{name}}",
+      "everybody": "Show everybody"
+    },
+    "compare": {
+      "show": "Show what changed",
+      "field": "Field",
+      "before": "Before",
+      "after": "After",
+      "noValue": "No value",
+      "emptyValue": "Empty",
+      "yes": "Yes",
+      "no": "No",
+      "hidden": "Hidden",
+      "hiddenChanged": "Hidden, and it changed",
+      "host": "Host: {{host}}",
+      "secrets": "Secrets: {{names}}",
+      "same": "It was saved with no changes.",
+      "tooLarge": "The values were too large to keep.",
+      "fields": "Fields that changed: {{names}}",
+      "more": "and {{number}} more"
+    },
+    "error": {
+      "server": "The changes could not be loaded. Try again later.",
+      "limit": "The search took too long. Use more filters, or fewer days, and try again.",
+      "validation": "These filters are not valid. Check that the first day is not after the last one.",
+      "forbidden": "You do not have permission to see these changes.",
+      "rateLimited": "Too many requests. Wait a moment and try again.",
+      "notFound": "This entity does not exist any more.",
+      "busy": "The changes could not be loaded. Try again later."
     }
   }
 }

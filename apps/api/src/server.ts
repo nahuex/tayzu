@@ -56,6 +56,7 @@ import {
   createQueryPlaces,
   createSavedViewService,
   createRuleDeadlineService,
+  createAuditLogService,
   createRuleExceptionService,
   createScorecardGroupService,
   createScorecardService,
@@ -78,6 +79,12 @@ import {
 import { registerGithubWebhookRoute } from './github-webhook-route.js';
 import { createIdentityRouter } from './identity-router.js';
 import { createAcceptFlow } from './identity/accept-flow.js';
+import {
+  accountLinked,
+  accountUnlinked,
+  createIdentityAudit,
+  personOf,
+} from './identity/audit-records.js';
 import { createAcceptRateLimitPreHandler } from './identity/accept-rate-limit.js';
 import { createAuthRepository } from './identity/auth-repository.js';
 import { createReadCaller } from './identity/read-caller.js';
@@ -558,8 +565,16 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       }
     },
   };
+  const identityAudit = createIdentityAudit(appPool, accountNoticeRepository);
   const auth = createAuth({
     db: authDb,
+    accountLinkRecord: {
+      recordSelfLink: (event, { tenantId, userId }) =>
+        identityAudit.afterOfMember(
+          personOf(tenantId, userId),
+          event === 'linked' ? accountLinked(userId) : accountUnlinked(userId),
+        ),
+    },
     userSync,
     accountNotices,
     ssoLinkShed: ssoLinkShed.port,
@@ -722,6 +737,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       scorecards: createScorecardService({ pool: appPool, authz, places: searchPlaces }),
       ruleDeadlines: createRuleDeadlineService({ pool: appPool, authz, readNames }),
       ruleExceptions: createRuleExceptionService({ pool: appPool, authz, readNames }),
+      auditLog: createAuditLogService({ pool: appPool, authz, readNames }),
       scorecardGroups: createScorecardGroupService({ pool: appPool, authz }),
       teams: createTeamService({ pool: appPool, authz }),
     }),
@@ -744,6 +760,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
           recoveryMailer: identityEmail.recoveryMailer,
           mfaReset: createMfaResetService({
             authPool: options.authPool,
+            audit: identityAudit,
             notices: createMailerNoticePort({
               authRepository: createAuthRepository(options.authPool),
               recoveryMailer: identityEmail.recoveryMailer,
@@ -1342,6 +1359,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     // no catch-all), behind its own DB-backed limiter.
     const acceptFlow = createAcceptFlow({
       auth,
+      audit: identityAudit,
       authz,
       authRepository: createAuthRepository(options.authPool),
       authPool: options.authPool,

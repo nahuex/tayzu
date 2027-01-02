@@ -1004,7 +1004,8 @@ describe('the type of actor `workflow` in the catalog (006 task 2.1; design D13)
     );
     expect(rows.length).toBeGreaterThan(WIDENED.length);
     expect(rows.filter(({ widened }) => widened).map(({ name }) => name)).toEqual(
-      WIDENED.map(({ constraint }) => constraint).sort(),
+      // `audit_event` is of 015, and a workflow can be who did something in it too.
+      ['audit_event_actor_type_check', ...WIDENED.map(({ constraint }) => constraint)].sort(),
     );
   });
 

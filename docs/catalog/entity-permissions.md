@@ -2,7 +2,7 @@
 
 An administrator decides who registers, changes and deletes the entities of a blueprint, and who changes each of its
 properties and relations. It is change
-[`014-governance-and-policy-simulation`](../../openspec/changes/014-governance-and-policy-simulation/design.md), and why it
+[`014-governance-and-policy-simulation`](../../openspec/changes/archive/2026-12-29-014-governance-and-policy-simulation/design.md), and why it
 is made like this is in [ADR-0052](../adr/0052-lists-as-data-of-one-policy.md). Who **sees** an entity does not change:
 every member sees them all.
 

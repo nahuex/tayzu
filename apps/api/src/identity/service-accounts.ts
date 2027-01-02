@@ -16,6 +16,7 @@ import { createEntityService, type EntityService } from '@tayzu/catalog';
 import { withTenantTransaction } from '@tayzu/db';
 import type { Pool } from 'pg';
 
+import { credentialCreated, type IdentityAudit, personOf } from './audit-records.js';
 import type { AuthRepository } from './auth-repository.js';
 import {
   CredentialConflictError,
@@ -26,6 +27,7 @@ import {
   readRevokedIdsOn,
   serviceAccountExistsOn,
   recordCredentialMutation,
+  revocationRecord,
 } from './credentials.js';
 import type { UserSyncAdapter } from './user-sync-adapter.js';
 
@@ -61,6 +63,7 @@ export async function createServiceAccount(args: {
   readonly userSync: UserSyncAdapter;
   readonly tenantId: string;
   readonly adminId: string;
+  readonly audit?: IdentityAudit | undefined;
   readonly identifier: string;
   /** The most service accounts the tenant may hold (Q56). */
   readonly cap?: number;
@@ -166,6 +169,15 @@ export async function createServiceAccount(args: {
         recordCredentialMutation(tenantId, 'service_account', 'created');
         return key;
       });
+      await args.audit?.after(
+        personOf(tenantId, adminId),
+        credentialCreated({
+          id: key.id,
+          name: SERVICE_ACCOUNT_KEY_NAME,
+          kind: key.actorKind,
+          serviceAccount: identifier,
+        }),
+      );
       // Read after the lock is released: the read takes its own pooled connection.
       const user = await entities.get(
         { tenantId, actor: SYSTEM_READER, principal: { roles: ['admin'] } },
@@ -188,6 +200,7 @@ export async function deleteServiceAccount(args: {
   readonly authRepository: AuthRepository;
   readonly tenantId: string;
   readonly adminId: string;
+  readonly audit?: IdentityAudit | undefined;
   readonly identifier: string;
 }): Promise<void> {
   const { tenantId, adminId, identifier } = args;
@@ -216,6 +229,7 @@ export async function deleteServiceAccount(args: {
             id: key.id,
             pool: args.appPool,
             tenantId,
+            ...revocationRecord(args),
           });
         }
         await createEntityService({ pool: args.appPool, authz: args.authz }).delete(

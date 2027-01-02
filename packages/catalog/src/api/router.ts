@@ -27,6 +27,7 @@ import type { LayoutService } from '../service/layouts.js';
 import type { SavedViewService } from '../service/saved-views.js';
 import type { RuleDeadlineService } from '../service/rule-deadline-reads.js';
 import type { RuleExceptionService } from '../service/rule-exceptions.js';
+import type { AuditLogService } from '../service/audit-log.js';
 import type { ScorecardGroupService } from '../service/scorecard-groups.js';
 import type { ScorecardService } from '../service/scorecards.js';
 import type { TeamService } from '../service/teams.js';
@@ -43,6 +44,7 @@ export interface CatalogRouterServices {
   readonly scorecards: ScorecardService;
   readonly ruleDeadlines: RuleDeadlineService;
   readonly ruleExceptions: RuleExceptionService;
+  readonly auditLog: AuditLogService;
   readonly scorecardGroups: ScorecardGroupService;
   readonly teams: TeamService;
 }
@@ -262,6 +264,14 @@ export function createCatalogRouter(services: CatalogRouterServices) {
       ),
       revoke: os.ruleExceptions.revoke.handler(({ context, input }) =>
         run(() => services.ruleExceptions.revoke(context, input)),
+      ),
+    },
+    auditLog: {
+      list: os.auditLog.list.handler(({ context, input }) =>
+        run(() => services.auditLog.list(context, input)),
+      ),
+      ofEntity: os.auditLog.ofEntity.handler(({ context, input }) =>
+        run(() => services.auditLog.ofEntity(context, input)),
       ),
     },
     scorecardGroups: {

@@ -6,7 +6,7 @@
  */
 import { trace } from '@opentelemetry/api';
 import { RESOURCE_KINDS, type CerbosClient } from '@tayzu/authz';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 import { uuidv7 } from 'uuidv7';
 
@@ -26,6 +26,7 @@ import {
   type SavedViewConfig,
   type UncheckedSavedViewConfig,
 } from '../domain/saved-view.js';
+import { appendAuditEvent, type AuditEventRecord } from '../persistence/audit-events.js';
 import {
   selectBlueprintRow,
   type BlueprintRepositoryTx,
@@ -50,6 +51,7 @@ import { loadBlueprintDefinition } from './blueprints.js';
 import { callerMay } from './caller-may.js';
 import { loadComputedFields, loadFilterBlueprints } from './filter-blueprints.js';
 import { loadFilterScorecards } from './filter-scorecards.js';
+import { savedViewContent, savedViewRecord } from './audit-records.js';
 import {
   defineCatalogOperation,
   type AuthorizationDeclaration,
@@ -331,6 +333,22 @@ function toOutput(
   };
 }
 
+/** A personal view is of one person, so it has no record (015 design D1). */
+async function recordShared(
+  tx: NodePgDatabase,
+  ctx: CatalogContext,
+  action: AuditEventRecord['action'],
+  { row, before }: { readonly row: SavedViewRow; readonly before?: SavedViewRow },
+): Promise<void> {
+  if (visibilityOf(row) !== 'shared') return;
+  await appendAuditEvent(tx, ctx, {
+    action,
+    ...savedViewRecord(row),
+    ...(before && { before: savedViewContent(before) }),
+    ...(action !== 'deleted' && { after: savedViewContent(row) }),
+  });
+}
+
 function auditOf(mutation: MutationKind, row: SavedViewRow): CatalogMutationAudit {
   return {
     mutation,
@@ -464,6 +482,7 @@ export function createSavedViewService({
         created_at: now.toISOString(),
         updated_at: now.toISOString(),
       };
+      await recordShared(tx, ctx, 'created', { row });
       return { output: toOutput(row, definition, canUpdate), audit: auditOf('created', row) };
     },
   });
@@ -501,6 +520,7 @@ export function createSavedViewService({
       }).catch(throwMappedWriteError);
 
       const row: SavedViewRow = { ...current, ...change, updated_at: now.toISOString() };
+      await recordShared(tx, ctx, 'updated', { row, before: current });
       // This caller was just allowed to update it.
       return { output: toOutput(row, definition, true), audit: auditOf('updated', row) };
     },
@@ -516,6 +536,7 @@ export function createSavedViewService({
       const tx = drizzle(client);
       const row = await requireView(tx, ctx, input.id, { forUpdate: true });
       await deleteSavedViewRow(tx, ctx.tenantId, row.id);
+      await recordShared(tx, ctx, 'deleted', { row, before: row });
       return { output: undefined, audit: auditOf('deleted', row) };
     },
   });

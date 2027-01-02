@@ -19,6 +19,7 @@ import {
   type CatalogLayout,
   type ResolvedLayout,
 } from '../domain/layout.js';
+import { appendAuditEvent } from '../persistence/audit-events.js';
 import {
   selectBlueprintRow,
   type BlueprintRepositoryTx,
@@ -37,6 +38,7 @@ import {
 } from '../persistence/layouts-repository.js';
 import { loadBlueprintDefinition } from './blueprints.js';
 import { callerMay } from './caller-may.js';
+import { layoutRecord } from './audit-records.js';
 import { defineCatalogOperation, type AuthorizationDeclaration } from './pipeline.js';
 
 export interface GetLayoutInput {
@@ -181,6 +183,12 @@ export function createLayoutService({ pool, authz }: CreateLayoutServiceOptions)
       };
       if (current) await updateLayoutRow(tx, row);
       else await insertLayoutRow(tx, row).catch(throwMappedInsertError);
+      await appendAuditEvent(tx, ctx, {
+        action: current ? 'updated' : 'created',
+        ...layoutRecord(blueprint.identifier),
+        ...(current && { before: current.layout as object }),
+        after: layout,
+      });
 
       return {
         // This caller was just allowed to update it.
@@ -204,8 +212,14 @@ export function createLayoutService({ pool, authz }: CreateLayoutServiceOptions)
     handler: async ({ ctx, client, input }) => {
       const tx = drizzle(client);
       const blueprint = await requireBlueprint(tx, ctx.tenantId, input);
-      const version = await deleteLayoutRow(tx, ctx.tenantId, blueprint.id);
-      if (version === undefined) return { output: undefined };
+      const row = await deleteLayoutRow(tx, ctx.tenantId, blueprint.id);
+      if (row === undefined) return { output: undefined };
+      const { layout, version } = row;
+      await appendAuditEvent(tx, ctx, {
+        action: 'deleted',
+        ...layoutRecord(blueprint.identifier),
+        before: layout as object,
+      });
       return {
         output: undefined,
         audit: {

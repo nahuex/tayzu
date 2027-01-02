@@ -4,10 +4,20 @@
  * with task group 9.
  */
 import { emitIdentityEvent, recordIdentityMetric, type AuthInstance } from '@tayzu/auth';
-import { createMachineCredential, revokeMachineCredential } from '@tayzu/auth/machine-credentials';
+import {
+  createMachineCredential,
+  type RevocationListTarget,
+  revokeMachineCredential,
+} from '@tayzu/auth/machine-credentials';
 import { withTenantTransaction } from '@tayzu/db';
 import type { Pool, PoolClient } from 'pg';
 
+import {
+  credentialRevoked,
+  credentialRotated,
+  type IdentityAudit,
+  personOf,
+} from './audit-records.js';
 import type { ApiKeyRead, AuthRepository } from './auth-repository.js';
 
 /** The `configId` of every org-owned machine credential. */
@@ -367,6 +377,7 @@ export async function rotateCredential(args: {
   readonly appPool: Pool;
   readonly tenantId: string;
   readonly adminId: string;
+  readonly audit?: IdentityAudit | undefined;
   /** The id of the credential to rotate, already resolved inside the tenant. */
   readonly credentialId: string;
   /** The most non-revoked credentials the tenant may hold; rotating a revoked one counts (Q56). */
@@ -386,92 +397,124 @@ export async function rotateCredential(args: {
     metadata.userId === undefined
       ? `credential:${args.tenantId}:${old.id}`
       : `service-account:${args.tenantId}:${metadata.userId}`;
-  return withTenantTransaction(args.appPool, { tenantId: args.tenantId }, async (lockClient) => {
-    await lockClient.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [lockKey]);
-    // A deletion that held the lock first removed the account: nothing may be bound to it again.
-    if (
-      metadata.userId !== undefined &&
-      !(await serviceAccountExistsOn(lockClient, args.tenantId, metadata.userId))
-    ) {
-      throw new CredentialTargetNotFoundError();
-    }
-    // The revocation state is read under the lock, so a concurrent rotation is seen.
-    const revoked = await readRevokedIdsOn(lockClient, args.tenantId);
-    if (revoked.has(old.id)) {
-      // A revoked credential is rotatable only when its service account has no active one.
-      if (metadata.userId === undefined) throw new CredentialConflictError();
-      // Restoring a non-revoked credential counts like a creation (Q56, Q149): same cap lock.
-      await lockClient.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        `credential-cap:${args.tenantId}`,
-      ]);
-      const [keys, revokedNow] = await Promise.all([
-        readAllApiKeys(args.authRepository, args.tenantId),
-        readRevokedIdsOn(lockClient, args.tenantId),
-      ]);
-      const active = keys.filter((k) => !revokedNow.has(k.id));
-      const accountId = metadata.userId;
+  const rotated = await withTenantTransaction(
+    args.appPool,
+    { tenantId: args.tenantId },
+    async (lockClient) => {
+      await lockClient.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [lockKey]);
+      // A deletion that held the lock first removed the account: nothing may be bound to it again.
       if (
-        active.length >= cap ||
-        active.some((k) => readApiKeyMetadata(k.metadata).userId === accountId)
+        metadata.userId !== undefined &&
+        !(await serviceAccountExistsOn(lockClient, args.tenantId, metadata.userId))
       ) {
-        throw new CredentialConflictError();
+        throw new CredentialTargetNotFoundError();
       }
-    }
-    const created = await createMachineCredential(args.auth, {
-      userId: args.adminId,
-      organizationId: args.tenantId,
-      name: old.name ?? '',
-      actorKind,
-      role: 'member',
-      metadata: {
-        createdBy: args.adminId,
-        rotatedAt: new Date().toISOString(),
-        ...(metadata.userId === undefined ? {} : { userId: metadata.userId }),
-      },
-    });
-    try {
-      await revokeMachineCredential(args.auth, {
+      // The revocation state is read under the lock, so a concurrent rotation is seen.
+      const revoked = await readRevokedIdsOn(lockClient, args.tenantId);
+      if (revoked.has(old.id)) {
+        // A revoked credential is rotatable only when its service account has no active one.
+        if (metadata.userId === undefined) throw new CredentialConflictError();
+        // Restoring a non-revoked credential counts like a creation (Q56, Q149): same cap lock.
+        await lockClient.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `credential-cap:${args.tenantId}`,
+        ]);
+        const [keys, revokedNow] = await Promise.all([
+          readAllApiKeys(args.authRepository, args.tenantId),
+          readRevokedIdsOn(lockClient, args.tenantId),
+        ]);
+        const active = keys.filter((k) => !revokedNow.has(k.id));
+        const accountId = metadata.userId;
+        if (
+          active.length >= cap ||
+          active.some((k) => readApiKeyMetadata(k.metadata).userId === accountId)
+        ) {
+          throw new CredentialConflictError();
+        }
+      }
+      const created = await createMachineCredential(args.auth, {
         userId: args.adminId,
-        id: old.id,
-        pool: args.appPool,
-        tenantId: args.tenantId,
+        organizationId: args.tenantId,
+        name: old.name ?? '',
+        actorKind,
+        role: 'member',
+        metadata: {
+          createdBy: args.adminId,
+          rotatedAt: new Date().toISOString(),
+          ...(metadata.userId === undefined ? {} : { userId: metadata.userId }),
+        },
       });
-    } catch (error) {
-      // Compensation: no second usable credential may survive a failed retirement.
       try {
         await revokeMachineCredential(args.auth, {
           userId: args.adminId,
-          id: created.id,
+          id: old.id,
           pool: args.appPool,
           tenantId: args.tenantId,
         });
-      } catch {
-        // Two usable credentials may remain: signal it with opaque identifiers only.
-        emitIdentityEvent({
-          name: 'catalog.security.credential_rotation_incomplete',
-          severity: 'WARN',
-          attributes: {
-            'tayzu.tenant.id': args.tenantId,
-            'tayzu.actor.id': args.adminId,
-            'tayzu.identity.credential.old_id': old.id,
-            'tayzu.identity.credential.new_id': created.id,
-          },
-        });
+      } catch (error) {
+        // Compensation: no second usable credential may survive a failed retirement.
+        try {
+          await revokeMachineCredential(args.auth, {
+            userId: args.adminId,
+            id: created.id,
+            pool: args.appPool,
+            tenantId: args.tenantId,
+          });
+        } catch {
+          // Two usable credentials may remain: signal it with opaque identifiers only.
+          emitIdentityEvent({
+            name: 'catalog.security.credential_rotation_incomplete',
+            severity: 'WARN',
+            attributes: {
+              'tayzu.tenant.id': args.tenantId,
+              'tayzu.actor.id': args.adminId,
+              'tayzu.identity.credential.old_id': old.id,
+              'tayzu.identity.credential.new_id': created.id,
+            },
+          });
+        }
+        // It can be revoked and not turned off, and then nobody can use it any more (015 D2).
+        const wasRevoked = revoked.has(old.id);
+        if (!wasRevoked && (await readRevokedIdsOn(lockClient, args.tenantId)).has(old.id)) {
+          await args.audit?.after(
+            personOf(args.tenantId, args.adminId),
+            credentialRevoked(old.id, old.name ?? ''),
+          );
+        }
+        throw error;
       }
-      throw error;
-    }
-    emitIdentityEvent({
-      name: 'catalog.audit.credential_rotated',
-      severity: 'INFO',
-      attributes: {
-        'tayzu.tenant.id': args.tenantId,
-        'tayzu.actor.id': args.adminId,
-        'tayzu.identity.credential.old_id': old.id,
-        'tayzu.identity.credential.new_id': created.id,
-      },
-    });
-    return { id: created.id, secret: created.secret };
-  });
+      emitIdentityEvent({
+        name: 'catalog.audit.credential_rotated',
+        severity: 'INFO',
+        attributes: {
+          'tayzu.tenant.id': args.tenantId,
+          'tayzu.actor.id': args.adminId,
+          'tayzu.identity.credential.old_id': old.id,
+          'tayzu.identity.credential.new_id': created.id,
+        },
+      });
+      return { id: created.id, secret: created.secret, wasRevoked: revoked.has(old.id) };
+    },
+  );
+  const { id, secret, wasRevoked } = rotated;
+  await args.audit?.after(
+    personOf(args.tenantId, args.adminId),
+    credentialRotated(old.id, old.name ?? '', wasRevoked, id),
+  );
+  return { id, secret };
+}
+
+/** The record of a revocation, for `revokeMachineCredential`, which has it in its transaction. */
+export function revocationRecord(args: {
+  readonly tenantId: string;
+  readonly adminId: string;
+  readonly audit?: IdentityAudit | undefined;
+}): Pick<RevocationListTarget, 'record'> {
+  const { audit, tenantId, adminId } = args;
+  if (audit === undefined) return {};
+  return {
+    record: (client, { id, name }) =>
+      audit.within(client, personOf(tenantId, adminId), credentialRevoked(id, name)),
+  };
 }
 
 /**
@@ -483,6 +526,7 @@ export async function revokeCredential(args: {
   readonly appPool: Pool;
   readonly tenantId: string;
   readonly adminId: string;
+  readonly audit?: IdentityAudit | undefined;
   readonly credentialId: string;
 }): Promise<void> {
   await revokeMachineCredential(args.auth, {
@@ -490,6 +534,7 @@ export async function revokeCredential(args: {
     id: args.credentialId,
     pool: args.appPool,
     tenantId: args.tenantId,
+    ...revocationRecord(args),
   });
   emitIdentityEvent({
     name: 'catalog.security.credential_revoked',

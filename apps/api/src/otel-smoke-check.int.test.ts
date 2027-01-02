@@ -130,6 +130,7 @@ import {
 } from './__fixtures__/fresh-mfa.js';
 import { harnessPools, type HarnessPools } from './__fixtures__/pools.js';
 import { oidcRoundTrip, poolFailing } from './__fixtures__/sso-shed.js';
+import { createIdentityAudit, invitationCreated, personOf } from './identity/audit-records.js';
 import { createAcceptFlow, type AcceptFlowOptions } from './identity/accept-flow.js';
 import { createAuthRepository } from './identity/auth-repository.js';
 import { createEmailTenantGate, type EmailTenantGate } from './identity/email-tenant-gate.js';
@@ -2961,6 +2962,8 @@ const IDENTITY_METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.identity.orphan_marker_checks': '{run}',
   // 050 (design D5, Q9, and "Observability contract", Metrics: "Counter, `{failure}`").
   'tayzu.identity.email.provider_failures': '{failure}',
+  // 015 ("Observability contract": "Counter, `{failure}`, by kind").
+  'tayzu.audit.write_failures': '{failure}',
 };
 
 /** Span attributes the design lists as conditional (its Spans table). */
@@ -5373,6 +5376,28 @@ describe('otel-smoke-check, 050: a failed SMTP send counts one provider failure 
       'tayzu.identity.email.template': 'admin_accepted',
       'tayzu.identity.email.failure_class': 'timeout',
     });
+  });
+});
+
+/** 015 (design D2, T1). It runs before the check below, which looks for its signals. */
+describe('otel-smoke-check, 015: a record of the audit log that cannot be written', () => {
+  it('leaves the metric and the event, with the organization and the kind', async () => {
+    const harness = registeredHarness();
+    const tenantId = randomUUID();
+    const pool = { connect: () => Promise.reject(new Error('synthetic')) } as unknown as Pool;
+    const audit = createIdentityAudit(pool, { userInTenant: () => Promise.resolve(undefined) });
+
+    await audit.after(
+      personOf(tenantId, 'u_1'),
+      invitationCreated({ id: 'i_1', email: 'audit-write-failed@example.com' }, 'member'),
+    );
+
+    await harness.forceFlush();
+    expect(dataPointAttributes(harness, 'tayzu.audit.write_failures')).toContainEqual({
+      'tayzu.tenant.id': tenantId,
+      'tayzu.audit.kind': 'invitation',
+    });
+    expect(leaks(exportedCorpus(harness), 'audit-write-failed@example.com')).toEqual([]);
   });
 });
 

@@ -39,6 +39,9 @@
 #
 # `workflow_secret` (006, task 2.4, Q3) is deliberately NOT listed: only an admin
 # manages secrets. workflow_secret_test.yaml asserts the member denial.
+#
+# `audit_log` (015, task 3.1, design D4) is deliberately NOT listed: only an admin
+# reads the log. audit_log_test.yaml asserts the member denial.
 ---
 apiVersion: api.cerbos.dev/v1
 rolePolicy:

@@ -95,6 +95,7 @@ const TENANT_TABLES = [
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
   'catalog_blueprint_permissions',
+  'audit_event',
   'catalog_organization_appearance',
   'integration',
   'integration_run',
@@ -140,6 +141,7 @@ const DELETE_ORDER: readonly TenantTable[] = [
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
   'catalog_blueprint_permissions',
+  'audit_event',
   'catalog_entity_relation',
   'catalog_entity',
   'catalog_relation_definition',
@@ -178,6 +180,7 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_rule_deadline_cursor: 1,
   catalog_rule_exception: 1,
   catalog_blueprint_permissions: 1,
+  audit_event: 1,
   catalog_organization_appearance: 1,
   integration: 1,
   integration_run: 2,
@@ -381,7 +384,14 @@ async function seedTenantData(tenantId: string): Promise<void> {
         [tenantId, seq, actorId],
       );
     }
-    await client.query('insert into catalog_tenant_sequence (tenant_id, last_seq) values ($1, 2)', [
+    await client.query(
+      `insert into audit_event
+         (tenant_id, seq, occurred_at, actor_type, actor_id, action, resource_kind, resource_id,
+          changed_fields)
+       values ($1, 3, now(), 'user', $2, 'updated', 'workflow', 'deploy', '{}'::text[])`,
+      [tenantId, actorId],
+    );
+    await client.query('insert into catalog_tenant_sequence (tenant_id, last_seq) values ($1, 3)', [
       tenantId,
     ]);
     for (const credentialId of [randomUUID(), randomUUID()]) {
@@ -1089,18 +1099,21 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     // The append-only rows stay out of reach of tayzu_app in its own tenant
     // too, and the trigger refuses the owner's privileges even with row-level
     // security bypassed (the raw DATABASE_URL role).
-    for (const table of ['catalog_change_event', 'machine_credential_revocation'] as const) {
+    for (const table of [
+      'catalog_change_event',
+      'audit_event',
+      'machine_credential_revocation',
+    ] as const) {
       const statement = `delete from ${table} where tenant_id = $1`;
       const own = await attempt(app, { tenantId: due }, statement, [due]);
       expect(own.code, `tayzu_app in its own tenant on ${table}`).toBe('42501');
     }
-    const bypassing = await attempt(
-      owner,
-      {},
-      'delete from catalog_change_event where tenant_id = $1',
-      [due],
-    );
-    expect(bypassing.code, 'the append-only trigger refuses the owner').toBe('P0001');
+    for (const table of ['catalog_change_event', 'audit_event'] as const) {
+      const bypassing = await attempt(owner, {}, `delete from ${table} where tenant_id = $1`, [
+        due,
+      ]);
+      expect(bypassing.code, `the append-only trigger of ${table} refuses the owner`).toBe('P0001');
+    }
 
     await expectSeededRowsIntact(due, 'due tenant');
     await expectSeededRowsIntact(notDue, 'tenant without a due marker');

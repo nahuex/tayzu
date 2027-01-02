@@ -11,7 +11,7 @@
  *
  * The selected tab is the URL's `tab`; choosing one writes it there, and the route strips
  * the default `details` (Q68). After the fixed ones, each property that is a page and has a
- * value has its own (060 design D4). Only the selected tab's panel is rendered. The Details
+ * value has its own (060 design D4), and the last one is the history (015 design D6). Only the selected tab's panel is rendered. The Details
  * panel is `EntityDetails` (Q86), the Related panel `EntityRelated` (Q87), the Scorecards
  * panel `EntityScorecards` (012 design D8) and the Runs panel `EntityRuns` (007 design D9). The
  * "Delete entity" button next to the title is `EntityDelete` (Q88).
@@ -38,6 +38,9 @@ import type { ApiClient } from '../api/client.js';
 import { toApiError, type ApiError } from '../api/errors.js';
 import { NotFoundPage } from '../app/not-found-page.js';
 import { ENTITY_TABS, entitySearchSchema } from '../app/search-params.js';
+import { isAdministrator } from '../app/session-gate.js';
+import { useMe } from '../app/use-me.js';
+import { EntityHistory } from '../audit/lazy-entity-history.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 import { IconText } from '../lib/icons/icon-text.js';
@@ -54,6 +57,9 @@ import { pagesOf } from './property-pages.js';
 
 type Entity = Awaited<ReturnType<ApiClient['entities']['get']>>;
 type Actor = Entity['createdBy'];
+/** The blueprint of the people of the organization. */
+const USER_BLUEPRINT = '_user';
+
 type EntityTab = (typeof ENTITY_TABS)[number];
 
 type ErrorMessageKey =
@@ -79,11 +85,15 @@ const ACTOR_TYPE_KEYS = {
   workflow: 'entity.actorType.workflow',
 } as const satisfies Record<Actor['type'], string>;
 
+/** The history comes after the pages of the entity. */
+const FIRST_TABS = ENTITY_TABS.filter((tab) => tab !== 'history');
+
 const TAB_KEYS = {
   details: 'entity.tabs.details',
   related: 'entity.tabs.related',
   scorecards: 'entity.tabs.scorecards',
   runs: 'entity.tabs.runs',
+  history: 'entity.tabs.history',
 } as const satisfies Record<EntityTab, string>;
 
 function ActorValue({ actor }: { readonly actor: Actor }): React.JSX.Element {
@@ -116,6 +126,7 @@ function EntityPageContent(): React.JSX.Element | null {
     queryFn: () => apiClient.entities.get({ blueprint, entity }),
   });
   const layoutQuery = useLayoutQuery(blueprint);
+  const me = useMe();
 
   const errors = [blueprintQuery.error, entityQuery.error]
     .filter((error) => error !== null)
@@ -146,7 +157,13 @@ function EntityPageContent(): React.JSX.Element | null {
   const entityKey = JSON.stringify([blueprint, entity]);
 
   const pages = pagesOf(definition, item);
-  const tabs = [...ENTITY_TABS, ...pages.map((page) => page.tab)];
+  // The identifier of a person is their email, so only an administrator has their history (015 D4).
+  const hasHistory = blueprint !== USER_BLUEPRINT || (me !== undefined && isAdministrator(me));
+  const tabs = [
+    ...FIRST_TABS,
+    ...pages.map((page) => page.tab),
+    ...(hasHistory ? (['history'] as const) : []),
+  ];
   // An address can name a page that is not there any more.
   const tab = tabs.find((one) => one === asked) ?? 'details';
   const onTabChange = (next: string): void => {
@@ -200,7 +217,7 @@ function EntityPageContent(): React.JSX.Element | null {
           // With many pages they go on more lines, and no title leaves the screen.
           className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
         >
-          {ENTITY_TABS.map((value) => (
+          {FIRST_TABS.map((value) => (
             <TabsTrigger key={value} value={value} className="h-6.5 flex-none">
               {t(TAB_KEYS[value])}
             </TabsTrigger>
@@ -210,6 +227,11 @@ function EntityPageContent(): React.JSX.Element | null {
               <span className="max-w-60 truncate">{localizedText(page.title, locale)}</span>
             </TabsTrigger>
           ))}
+          {hasHistory && (
+            <TabsTrigger value="history" className="h-6.5 flex-none">
+              {t(TAB_KEYS.history)}
+            </TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="details">
           {layoutQuery.isPending ? (
@@ -238,6 +260,11 @@ function EntityPageContent(): React.JSX.Element | null {
             <PagePanel page={page} locale={locale} />
           </TabsContent>
         ))}
+        {hasHistory && (
+          <TabsContent value="history" className="pt-4">
+            <EntityHistory key={entityKey} blueprint={blueprint} entity={entity} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

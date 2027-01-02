@@ -380,7 +380,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `012-scorecards-core` | Scorecards core (rules, levels, entity tab, basic dashboard) | 001, 003, 005 |
 | `013-scorecards-integrations-and-groups` | Scorecard groups & third-party compliance automation; the deadlines moved to `057` (decision D23) | 006, 012 |
 | `014-governance-and-policy-simulation` | The permissions of each blueprint and of its properties, and the explanation of a decision; who sees what moved to `062` and "view as" to `063`, and the permissions of pages go with `020` (decision D27) | 002, 003, 005, 006 |
-| `015-platform-admin-audit-log` | Organization-wide audit log & usage analytics | 001, 002, 006 |
+| `015-platform-admin-audit-log` | The audit log of the organization and the history of each entity; the usage statistics moved to `064` (decision D28) | 001, 002, 006 |
 | `016-observability-dogfood` | Observability dogfood (Service/Deployment + full default blueprints) | 001 |
 | `017-docs-as-catalog-entities` | Docs as catalog entities | 001, 003 |
 | `018-plugins-sandbox` | Plugin sandbox (postMessage, single-HTML artifact) | 003 |
@@ -429,6 +429,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `061-blueprint-editor` | A screen to create and edit blueprints: their properties, their relations, and the ones that Tayzu works out (decision D26); runs right after `011` | 003, 011 |
 | `062-catalog-read-permissions` | Who can see each entity and each property, in every place that shows them: the search, the relations, the calculated properties, the scorecards, the history and the workflows (decision D27) | 014 |
 | `063-view-as` | "View as" another person: a session of an administrator that sees what somebody else sees, with its own security review (decision D27) | 014 |
+| `064-usage-analytics` | Usage statistics: who uses the platform, how many entities, runs and integrations there are and how they grow, with a daily count (decision D28) | 015 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -607,3 +608,5 @@ dependency chain, not its position in the table.
   To hide data reaches every read, so it goes to `062-catalog-read-permissions`; `063-view-as` is a session of somebody else. Both
   run when they are prioritized. The permissions of pages go with `020`, the source of a call with `026`, and policies written by
   an AI with `030`.
+- **D28. `015` is split: approved (2026-12-29, `015` Q1).** `015` has the audit log and the history of an entity. The usage
+  statistics need a daily count that nobody stores, so they go to `064-usage-analytics`, when it is prioritized.

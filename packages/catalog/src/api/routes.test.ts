@@ -271,6 +271,14 @@ const OPERATIONS: readonly OperationExpectation[] = [
     method: 'post' as const,
     path: `/v1/exceptions/{exception}/${action}`,
   })),
+  // 015-platform-admin-audit-log tasks 3.2 and 3.3 (design Q15).
+  { operationId: 'auditLog.list', method: 'post', path: '/v1/audit-log/search' },
+  {
+    operationId: 'auditLog.ofEntity',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/entities/{entity}/history',
+    queryParams: [{ name: 'pageSize' }, { name: 'cursor' }],
+  },
   // 013-scorecards-integrations-and-groups task 6.1 (design D5).
   {
     operationId: 'scorecardGroups.list',
@@ -832,6 +840,53 @@ describe('the dates and the exceptions in the contract (057 tasks 4.2 to 4.5, de
     const { askedBy, askedFor, decidedBy } = items.items.properties;
 
     for (const person of [askedBy, askedFor, decidedBy]) {
+      expect(Object.keys(person?.properties ?? {}).sort()).toEqual(['id', 'name', 'type']);
+    }
+  });
+});
+
+describe('the audit log in the contract (015 tasks 3.2 and 3.3, design D3, Q15)', () => {
+  it('a search takes its filters in the body, all optional, and no other key', async () => {
+    const operation = await loadOperation('auditLog.list');
+    const body = operation['requestBody'] as
+      { content?: Record<string, { schema?: Record<string, unknown> }> } | undefined;
+    const schema = body?.content?.['application/json']?.schema ?? {};
+
+    expect(Object.keys(schema['properties'] ?? {}).sort()).toEqual([
+      'actions',
+      'author',
+      'blueprint',
+      'cursor',
+      'from',
+      'kinds',
+      'pageSize',
+      'resource',
+      'to',
+    ]);
+    expect(sortedStrings(schema['required'])).toEqual([]);
+    expect(schema['additionalProperties'], 'an unknown key is refused').toBe(false);
+  });
+
+  it.each([
+    ['auditLog.list', ['cursor', 'items', 'searchedUntil']],
+    ['auditLog.ofEntity', ['cursor', 'items']],
+  ])('%s answers %j, with the known fields of a record', async (operationId, fields) => {
+    const schema = okResponseSchema(await loadOperation(operationId));
+    const { items } = schema['properties'] as {
+      items: { items: { properties: Record<string, { properties?: object }>; required: unknown } };
+    };
+    const { properties, required } = items.items;
+    const always = [
+      ...['action', 'actor', 'after', 'before', 'blueprint', 'changedFields', 'id', 'kind'],
+      ...['occurredAt', 'resource'],
+    ];
+
+    expect(Object.keys(schema['properties'] ?? {}).sort()).toEqual(fields);
+    expect(sortedStrings(schema['required'])).toEqual(['items']);
+    // No cause of a run and no trace.
+    expect(Object.keys(properties).sort()).toEqual([...always, 'onBehalfOf'].sort());
+    expect(sortedStrings(required)).toEqual(always);
+    for (const person of [properties['actor'], properties['onBehalfOf']]) {
       expect(Object.keys(person?.properties ?? {}).sort()).toEqual(['id', 'name', 'type']);
     }
   });

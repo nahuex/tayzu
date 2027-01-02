@@ -19,7 +19,8 @@
     "label": "User menu",
     "setUpMfa": "Set up two-factor authentication",
     "workflowSecrets": "Workflow secrets",
-    "blueprints": "Blueprints"
+    "blueprints": "Blueprints",
+    "auditLog": "Audit log"
   },
   "role": {
     "owner": "Owner",

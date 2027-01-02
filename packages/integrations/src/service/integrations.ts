@@ -26,6 +26,7 @@ import {
 } from '../persistence/integrations-repository.js';
 import type { PoolClient } from '../queue/database.js';
 import { requestRun } from '../queue/queue.js';
+import { contentOf, recordIntegration } from './audit-records.js';
 import {
   defineConnectionOperations,
   type FinishConnectionInput,
@@ -150,19 +151,35 @@ export function createIntegrationService(options: IntegrationServiceOptions): In
 
   async function requestSync(
     client: PoolClient,
-    { tenantId, actor }: CatalogContext,
+    ctx: CatalogContext,
     { input, acceptDeletions }: { input: IntegrationInput; acceptDeletions: boolean },
   ): Promise<RunOutput> {
+    const { tenantId, actor } = ctx;
     const integrationId = integrationIdOf(input);
-    if (!(await activateIntegration(client, tenantId, integrationId, actor))) {
-      throw integrationNotFound();
-    }
+    const before = await activateIntegration(client, tenantId, integrationId, actor);
+    if (before === undefined) throw integrationNotFound();
     if (await isSyncTooSoon(client, tenantId, integrationId)) {
       limitExceeded('integrations.syncsPerMinute', 'A sync was requested less than a minute ago');
     }
     const request = { tenantId, integrationId, requestedBy: actor, acceptDeletions };
     const { runId } = await requestRun(client, request);
-    return readRun(client, tenantId, runId);
+    const run = await readRun(client, tenantId, runId);
+    const isActive = before.state === 'active';
+    await recordIntegration(
+      client,
+      ctx,
+      { id: integrationId, ...before },
+      {
+        action: 'updated',
+        ...(!isActive && { before: { state: before.state } }),
+        after: {
+          ...(!isActive && { state: 'active' }),
+          // One under way did not change.
+          ...(acceptDeletions && run.state === 'queued' && { deletionsAccepted: true }),
+        },
+      },
+    );
+    return run;
   }
 
   const sync = defineCatalogOperation<IntegrationInput, RunOutput>({
@@ -222,10 +239,14 @@ export function createIntegrationService(options: IntegrationServiceOptions): In
     // Not a `handler`: the event is only for a deletion that was committed.
     compose: async ({ ctx, input }) => {
       const id = integrationIdOf(input);
-      const deleted = await withTenantTransaction(pool, ctx, (client) =>
-        deleteIntegration(client, ctx.tenantId, id),
-      );
-      if (!deleted) throw integrationNotFound();
+      await withTenantTransaction(pool, ctx, async (client) => {
+        const deleted = await deleteIntegration(client, ctx.tenantId, id);
+        if (deleted === undefined) throw integrationNotFound();
+        await recordIntegration(client, ctx, deleted, {
+          action: 'deleted',
+          before: contentOf(deleted),
+        });
+      });
       emitSecurityEvent('catalog.security.integration_disconnected', ctx);
       return undefined;
     },

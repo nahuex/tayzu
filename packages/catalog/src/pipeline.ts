@@ -51,6 +51,11 @@ export {
 export { createTimers, type Timers, type TimersStep } from './service/timers.js';
 export { teamsForAuthz } from '@tayzu/authz';
 export { withApiErrors } from './api/errors.js';
+export {
+  appendAuditEvent,
+  type AuditEventAuthor,
+  type AuditEventRecord,
+} from './persistence/audit-events.js';
 export type { CatalogContext } from './domain/context.js';
 export {
   invalidField,
