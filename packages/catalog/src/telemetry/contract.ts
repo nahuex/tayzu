@@ -360,6 +360,19 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
     conditionalAttributes: ['tayzu.catalog.permissions.listed'],
   })),
+  // 015-platform-admin-audit-log design, Observability contract.
+  {
+    name: 'catalog.audit_log.list',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: ['tayzu.catalog.result.count', 'tayzu.catalog.audit_log.filters'],
+  },
+  {
+    name: 'catalog.audit_log.of_entity',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.result.count'],
+  },
   {
     // 047-catalog-ui-customization design, Spans table.
     name: 'catalog.layout.get',
@@ -714,6 +727,17 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     ],
   },
   {
+    // 015 design D4: who read the audit log, and the names of the filters, never their values.
+    name: 'catalog.audit.log_read',
+    severity: 'INFO',
+    attributes: [
+      sharedAttributeKeys.tenantId,
+      sharedAttributeKeys.actorType,
+      sharedAttributeKeys.actorId,
+      'tayzu.catalog.audit_log.filters',
+    ],
+  },
+  {
     name: 'catalog.security.context_rejected',
     severity: 'WARN',
     attributes: ['tayzu.catalog.operation', 'tayzu.catalog.context.reason'],
@@ -818,6 +842,7 @@ export const SLIS: { readonly availability: SliDefinition; readonly latency: Sli
 export const SAMPLING_EXEMPT_SIGNALS: readonly string[] = [
   'catalog.audit.mutation',
   'catalog.audit.permissions_explained',
+  'catalog.audit.log_read',
   'catalog.security.context_rejected',
   'catalog.security.reserved_identifier_denied',
   'catalog.security.team_membership_changed',

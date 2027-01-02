@@ -68,7 +68,7 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
  * actor type stays a validated piece of data rather than a code-path switch
  * (design D3).
  */
-const ACTOR_TYPES: ReadonlySet<string> = new Set([
+export const ACTOR_TYPES: ReadonlySet<string> = new Set([
   'user',
   'agent',
   'integration',

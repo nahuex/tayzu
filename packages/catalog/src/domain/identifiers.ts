@@ -33,6 +33,9 @@ export const TEAM_BLUEPRINT_IDENTIFIER = '_team';
 /** The people and the service accounts of an organization. */
 export const USER_BLUEPRINT_IDENTIFIER = '_user';
 
+/** The system blueprint of the workflows (006), whose entities only their package writes. */
+export const WORKFLOW_BLUEPRINT_IDENTIFIER = '_workflow';
+
 /** The fixed value a guarded identifier is replaced with (048 design D10, Q32). */
 export const GUARDED_IDENTIFIER_PLACEHOLDER = '_';
 

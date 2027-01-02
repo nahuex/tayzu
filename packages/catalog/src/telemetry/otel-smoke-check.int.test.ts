@@ -1575,6 +1575,33 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     }
 
     // ---------------------------------------------------------------
+    // The two reads of the audit log (015 tasks 3.2 and 3.3), in the same organization.
+    // ---------------------------------------------------------------
+    const captureLog = spanTracker(harness.spanExporter, 'catalog.audit_log.list');
+    const captureLogRead = logTracker(harness.logExporter, 'catalog.audit.log_read');
+    const records = await client.auditLog.list({ kinds: ['person'] }, teamsContext);
+    const namesOfFilters = { 'tayzu.catalog.audit_log.filters': ['kinds'] };
+    expect(records.items.length).toBeGreaterThan(0);
+    const logSpan = captureLog();
+    expect(logSpan.attributes).toMatchObject({
+      ...namesOfFilters,
+      'tayzu.catalog.operation': 'audit_log.list',
+      'tayzu.catalog.result.count': records.items.length,
+    });
+    expectOnlyDeclaredAttributes(logSpan);
+    expect(captureLogRead().attributes).toMatchObject(namesOfFilters);
+    const captureHistory = spanTracker(harness.spanExporter, 'catalog.audit_log.of_entity');
+    const history = await client.auditLog.ofEntity(
+      { blueprint: '_user', entity: person },
+      teamsContext,
+    );
+    expect(history.items.length).toBeGreaterThan(0);
+    const historySpan = captureHistory();
+    expect(historySpan.attributes['tayzu.catalog.result.count']).toBe(history.items.length);
+    expectOnlyDeclaredAttributes(historySpan);
+    expect(JSON.stringify(historySpan.attributes)).not.toContain(person);
+
+    // ---------------------------------------------------------------
     // Error matrix: one scenario per applicable CATALOG_* code, plus the
     // context-required rejection (no span at all) and the forced,
     // unmapped internal error (below, its own scenario).

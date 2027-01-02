@@ -122,6 +122,7 @@ const CATALOG_USER_RELATED = '/v1/blueprints/_user/entities/{entity}/related';
 const CATALOG_USER_SCORECARDS = '/v1/blueprints/_user/entities/{entity}/scorecards';
 const CATALOG_USER_DEADLINES = '/v1/blueprints/_user/entities/{entity}/deadlines';
 const CATALOG_USER_EXCEPTIONS = '/v1/blueprints/_user/entities/{entity}/exceptions';
+const CATALOG_USER_HISTORY = '/v1/blueprints/_user/entities/{entity}/history';
 const CREDENTIAL_ROTATE = '/v1/credentials/{credential}/rotate';
 const ORGANIZATION = '/v1/organization';
 
@@ -826,11 +827,12 @@ describe('the route template matcher (task 15.5)', () => {
     ['/v1/blueprints/_user/entities/a@b.test/related', CATALOG_USER_RELATED],
     ['/v1/blueprints/_user/entities/a@b.test/scorecards', CATALOG_USER_SCORECARDS],
     ['/v1/blueprints/_user/entities/a@b.test/deadlines', CATALOG_USER_DEADLINES],
+    ['/v1/blueprints/_user/entities/a@b.test/history', CATALOG_USER_HISTORY],
     ['/v1/blueprints/_user/entities/a@b.test/exceptions', CATALOG_USER_EXCEPTIONS],
   ];
 
-  it('covers the twelve identity templates and the six `_user` templates', () => {
-    expect(new Set(cases.map(([, template]) => template)).size).toBe(18);
+  it('covers the twelve identity templates and the seven `_user` templates', () => {
+    expect(new Set(cases.map(([, template]) => template)).size).toBe(19);
     for (const [path, template] of cases) {
       expect(routeTemplate(path), path).toBe(template);
     }

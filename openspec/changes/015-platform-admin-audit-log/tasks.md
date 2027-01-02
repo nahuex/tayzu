@@ -21,9 +21,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 ### 3. To read it
 
 - [x] 3.1 _(setup)_ The policy `audit_log`. Verify: `pnpm policy:compile`, and **Checkpoint 3**.
-- [ ] 3.2 The log (D4, D5). Verify: each filter and all of them, the order over both tables, the cursor with new records and a slow transaction, 90 days with nothing, no cause, a
+- [x] 3.2 The log (D4, D5). Verify: each filter and all of them, the order over both tables, the cursor with new records and a slow transaction, 90 days with nothing, no cause, a
       member, a moderator, a service account, another organization, and the limit of time.
-- [ ] 3.3 The history of an entity (D3, D4). Verify: the first record, one deleted and created again, a name that nobody has any more, no email, a
+- [x] 3.3 The history of an entity (D3, D4). Verify: the first record, one deleted and created again, a name that nobody has any more, no email, a
       person, the result of a rule, and an entity that does not exist.
 
 ### 4. In the app

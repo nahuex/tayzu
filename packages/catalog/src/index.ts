@@ -30,6 +30,7 @@ export {
   createScorecardGroupService,
   type ScorecardGroupService,
 } from './service/scorecard-groups.js';
+export { createAuditLogService, type AuditLogService } from './service/audit-log.js';
 export { createSavedViewService, type SavedViewService } from './service/saved-views.js';
 export { createAppearanceService, type AppearanceService } from './service/appearance.js';
 export { createTeamService, type TeamService } from './service/teams.js';

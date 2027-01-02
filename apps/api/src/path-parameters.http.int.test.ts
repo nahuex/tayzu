@@ -306,6 +306,7 @@ describe('A request names its target once (053 task 7.6)', () => {
         'scorecards.summary',
         'scorecards.ofEntity',
         'scorecards.levels',
+        'auditLog.ofEntity',
         'ruleDeadlines.ofEntity',
         'ruleDeadlines.list',
         'ruleExceptions.ask',

@@ -41,13 +41,15 @@
  * stay in the service, which answers `CATALOG_LIMIT_EXCEEDED`.
  *
  * This module is browser-safe (003 design D4): its imports, type-only ones
- * included, are only `@orpc/contract` and `zod`, so `@tayzu/web` can consume
+ * included, are only `@orpc/contract`, `zod` and a list of names, so `@tayzu/web` can consume
  * it through the `@tayzu/catalog/contract` export. The OpenAPI document
  * generation and drift check stay in `./contract.ts`, which re-exports
  * `catalogContract`.
  */
 import { oc, type ContractRouterClient, type OpenAPI } from '@orpc/contract';
 import { z } from 'zod';
+
+import { AUDIT_ACTIONS, AUDIT_KINDS } from '../domain/audit-kinds.js';
 
 // ---------------------------------------------------------------------------
 // Shared building blocks
@@ -983,6 +985,30 @@ const waitingExceptionsOutputSchema = z.object({
     .readonly(),
 });
 
+/** A record of the audit log (015 design D3): known fields, and never the cause of a run. */
+const auditItemSchema = z.object({
+  id: z.string(),
+  occurredAt: z.string(),
+  actor: namedActorSchema,
+  onBehalfOf: namedActorSchema.optional(),
+  action: z.enum(AUDIT_ACTIONS),
+  kind: z.enum(AUDIT_KINDS),
+  resource: z.object({
+    id: z.string(),
+    /** Of a blueprint, its title by language. */
+    name: z.union([z.string(), z.record(z.string(), z.string())]).nullable(),
+  }),
+  blueprint: z.string().nullable(),
+  changedFields: z.array(z.string()).readonly(),
+  before: z.record(z.string(), z.unknown()).nullable(),
+  after: z.record(z.string(), z.unknown()).nullable(),
+});
+
+const entityHistoryOutputSchema = z.object({
+  items: z.array(auditItemSchema).readonly(),
+  cursor: z.string().optional(),
+});
+
 const exceptionOutputSchema = z.object({ id: z.string(), state: exceptionStateSchema });
 
 /** `../service/rule-deadline-reads.ts`'s `EntityDeadlinesOutput`. */
@@ -1326,6 +1352,35 @@ export const catalogContract = oc.router({
       .route({ method: 'POST', path: '/v1/exceptions/{exception}/revoke' })
       .input(exceptionInputSchema)
       .output(exceptionOutputSchema),
+  },
+  auditLog: {
+    list: oc
+      .route({ method: 'POST', path: '/v1/audit-log/search' })
+      .input(
+        z.strictObject({
+          kinds: z.array(z.enum(AUDIT_KINDS)).min(1).optional(),
+          actions: z.array(z.enum(AUDIT_ACTIONS)).min(1).optional(),
+          author: z.strictObject({ type: actorTypeOutputSchema, id: z.string() }).optional(),
+          blueprint: z.string().optional(),
+          resource: z.string().optional(),
+          from: z.string().optional(),
+          to: z.string().optional(),
+          pageSize: z.number().int().optional(),
+          cursor: z.string().optional(),
+        }),
+      )
+      .output(entityHistoryOutputSchema.extend({ searchedUntil: z.string().optional() })),
+    ofEntity: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities/{entity}/history' })
+      .input(
+        z.strictObject({
+          blueprint: z.string(),
+          entity: z.string(),
+          pageSize: queryIntegerSchema.optional(),
+          cursor: z.string().optional(),
+        }),
+      )
+      .output(entityHistoryOutputSchema),
   },
   scorecardGroups: {
     list: oc

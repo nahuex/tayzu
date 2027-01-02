@@ -352,6 +352,7 @@ function resourceIdHasShape(kind: string, id: string): boolean {
   if (kind === RESOURCE_KINDS.organizationAppearance) {
     return id === 'appearance';
   }
+  if (kind === RESOURCE_KINDS.auditLog) return id === 'audit_log';
   if (IDENTITY_KINDS.has(kind)) {
     return IDENTITY_FIXED_IDS.has(id) || OPAQUE_ID_SHAPE.test(id);
   }
@@ -704,6 +705,8 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
         marker,
       );
       await customize('GET', '/v1/exceptions/waiting');
+      expect(await customize('GET', `${entityUrl}/history`), 'stored').toContain(marker);
+      expect(await customize('POST', '/v1/audit-log/search', {}), 'stored').toContain(marker);
       // Who asked does not decide.
       for (const action of ['approve', 'reject', 'revoke']) {
         const answer = await send(
