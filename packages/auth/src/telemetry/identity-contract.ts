@@ -39,6 +39,7 @@ export interface IdentityLogEventDeclaration {
 }
 
 const TENANT = 'tayzu.tenant.id';
+const AUDIT_KIND = 'tayzu.audit.kind';
 const ACTOR_ID = 'tayzu.actor.id';
 const ACTOR_TYPE = 'tayzu.actor.type';
 const OPERATOR_ID = 'tayzu.identity.operator.id';
@@ -178,9 +179,14 @@ export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
     name: 'tayzu.identity.email.provider_failures',
     attributes: [EMAIL_TEMPLATE, EMAIL_FAILURE_CLASS],
   },
+  // 015 (design T1, "Observability contract"): a counter, unit `{failure}`, one per record of the
+  // audit log that was not written after its change.
+  { name: 'tayzu.audit.write_failures', attributes: [TENANT, AUDIT_KIND] },
 ];
 
 export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
+  // 015 (design T1): the record of a change that was not written. No email, name or error.
+  { name: 'catalog.audit.write_failed', severity: 'ERROR', attributes: [TENANT, AUDIT_KIND] },
   {
     name: 'catalog.audit.invitation_created',
     severity: 'INFO',
@@ -625,6 +631,8 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   ],
   // 048 design D11: the only `error.type` of `identity.internal_error`.
   [ERROR_TYPE]: ['authz_unavailable'],
+  // 015 design D2: the kinds whose record is written right after the change.
+  [AUDIT_KIND]: ['credential', 'invitation', 'second_factor', 'sso_account'],
   // 048 design D14: the outcome of one pre-purge warning.
   [ORG_DELETION_WARNING_OUTCOME]: ['dispatched', 'failed'],
   // 046 design D19: the outcome of one orphan-marker check run. The span-scoped `query_failed`

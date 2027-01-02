@@ -602,6 +602,7 @@ async function emitSelfLink(
   event: 'linked' | 'unlinked',
   account: { readonly providerId?: unknown; readonly userId?: unknown },
   context: Parameters<typeof getSessionFromCtx>[0] | null | undefined,
+  record: AccountLinkRecordPort | undefined,
 ): Promise<void> {
   // The context is ambient: an account written inside another endpoint handler
   // (for example `addMember`) inherits that handler's context, so only the
@@ -620,6 +621,9 @@ async function emitSelfLink(
     actorId: account.userId,
     ...(typeof tenantId === 'string' ? { tenantId } : {}),
   });
+  if (typeof tenantId === 'string') {
+    await record?.recordSelfLink(event, { userId: account.userId, tenantId });
+  }
 }
 
 /** Better Auth's route template for `/callback/:providerId` (`ctx.path` is the template, not the URL). */
@@ -902,6 +906,16 @@ export interface CreateAuthOptions {
    * notice path. Optional so earlier `createAuth({ db, secret })` calls keep working.
    */
   readonly accountNotices?: AccountNoticePort;
+  /** 015 design D2: the record of a link that somebody makes or removes on their own account. */
+  readonly accountLinkRecord?: AccountLinkRecordPort;
+}
+
+/** Writes to the audit log of the active organization. Never throws: the link is already there. */
+export interface AccountLinkRecordPort {
+  recordSelfLink(
+    event: 'linked' | 'unlinked',
+    subject: { readonly userId: string; readonly tenantId: string },
+  ): Promise<void>;
 }
 
 /** The notice kinds `@tayzu/auth` hooks can trigger (the `EmailTemplate` kinds of 044 D8). */
@@ -1220,13 +1234,13 @@ export function createAuth(options: CreateAuthOptions): AuthInstance {
           before: (account, context) => encryptIdToken(account, context),
           after: async (account, context) => {
             await writeSsoLinkMarker(account, context);
-            await emitSelfLink('linked', account, context);
+            await emitSelfLink('linked', account, context, options.accountLinkRecord);
           },
         },
         delete: {
           after: async (account, context) => {
             await deleteSsoLinkMarker(account, context, async () => (await auth.$context).adapter);
-            await emitSelfLink('unlinked', account, context);
+            await emitSelfLink('unlinked', account, context, options.accountLinkRecord);
           },
         },
         // Task 21.1 (design D24): Better Auth refreshes the linked account's

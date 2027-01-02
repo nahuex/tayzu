@@ -123,6 +123,8 @@ const METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.identity.orphan_marker_checks': '{run}',
   // 050 D5: failed sends of the SMTP adapter, by template and failure class.
   'tayzu.identity.email.provider_failures': '{failure}',
+  // 015 T1: records of the audit log that were not written, by kind.
+  'tayzu.audit.write_failures': '{failure}',
 };
 
 export function recordIdentityMetric(

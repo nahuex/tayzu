@@ -12,6 +12,7 @@ import {
 } from '@tayzu/auth';
 import type { Pool, PoolClient } from 'pg';
 
+import { type IdentityAudit, personOf, secondFactorReset } from './audit-records.js';
 import { createAuthRepository } from './auth-repository.js';
 import { createWithUserLock } from './user-lock.js';
 
@@ -58,6 +59,8 @@ export interface MfaResetService {
 export interface MfaResetServiceOptions {
   readonly authPool: Pool;
   readonly notices: RecoveryNoticePort;
+  /** The record of a reset by an administrator (015 design D2). The one of an operator has none. */
+  readonly audit?: IdentityAudit | undefined;
 }
 
 export function createMfaResetService(options: MfaResetServiceOptions): MfaResetService {
@@ -168,14 +171,20 @@ export function createMfaResetService(options: MfaResetServiceOptions): MfaReset
   }
 
   return {
-    resetAdmin: ({ tenantId, actorId, userId, reason }) =>
-      run(
+    resetAdmin: async ({ tenantId, actorId, userId, reason }) => {
+      const result = await run(
         'admin',
         tenantId,
         userId,
         { 'tayzu.actor.id': actorId, 'tayzu.identity.mfa_reset.reason': reason },
         (tx) => refuseUnlessAllowed(tenantId, actorId, userId, tx),
-      ),
+      );
+      await options.audit?.afterOfMember(
+        personOf(tenantId, actorId),
+        secondFactorReset(userId, reason),
+      );
+      return result;
+    },
     resetOperator: ({ tenantId, operatorId, approverId, userId }) =>
       run('operator', tenantId, userId, {
         'tayzu.identity.operator.id': operatorId,

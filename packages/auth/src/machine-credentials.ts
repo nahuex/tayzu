@@ -223,6 +223,7 @@ export interface RevokeMachineCredentialParams {
 
 /** A `tayzu_app` pool (the type `@tayzu/db`'s `createPool` returns). */
 type AppPool = ReturnType<typeof createPool>;
+type TenantClient = Parameters<Parameters<typeof withTenantTransaction>[2]>[0];
 
 /**
  * Where the revocation row is written (task 5.6, design D21): a `tayzu_app`
@@ -232,6 +233,14 @@ type AppPool = ReturnType<typeof createPool>;
 export interface RevocationListTarget {
   readonly pool: AppPool;
   readonly tenantId: string;
+  /**
+   * The record of the audit log (015 design D2), in the transaction of the revocation row and only
+   * when this call wrote it. A failure leaves the credential as it was.
+   */
+  readonly record?: (
+    client: TenantClient,
+    credential: { readonly id: string; readonly name: string },
+  ) => Promise<void>;
 }
 
 /**
@@ -251,7 +260,7 @@ export async function revokeMachineCredential(
   // credential). The key is read at adapter level, filtered by the host
   // tenant and the config, so a foreign or unknown id is `AuthContextError`.
   const { adapter } = await contextOf(auth);
-  const existing = await adapter.findOne<{ readonly id: string }>({
+  const existing = await adapter.findOne<{ readonly id: string; readonly name: string | null }>({
     model: API_KEY_TABLE_NAME,
     where: [
       { field: 'id', value: params.id },
@@ -270,11 +279,14 @@ export async function revokeMachineCredential(
   // revocation list (rejected by the resolver), never the reverse. A repeat
   // is idempotent (`ON CONFLICT DO NOTHING`; `tayzu_app` has no UPDATE).
   await withTenantTransaction(params.pool, { tenantId: params.tenantId }, async (client) => {
-    await client.query(
+    const { rowCount } = await client.query(
       `insert into machine_credential_revocation (credential_id, revoked_at, tenant_id)
        values ($1, now(), $2) on conflict do nothing`,
       [params.id, params.tenantId],
     );
+    if (rowCount === 1) {
+      await params.record?.(client, { id: params.id, name: existing.name ?? '' });
+    }
   });
   await apiOf(auth).updateApiKey({
     body: {

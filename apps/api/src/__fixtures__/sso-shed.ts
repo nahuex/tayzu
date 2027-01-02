@@ -148,7 +148,9 @@ export function poolFailing(
   const wrap = <T extends object>(target: T, overrides: Record<string, unknown>): T =>
     new Proxy(target, {
       get(object, property) {
-        if (typeof property === 'string' && property in overrides) return overrides[property];
+        // Own ones only: `constructor` is how drizzle tells a pool from its options.
+        if (typeof property === 'string' && Object.hasOwn(overrides, property))
+          return overrides[property];
         const value: unknown = Reflect.get(object, property, object);
         return typeof value === 'function'
           ? (value as (...args: unknown[]) => unknown).bind(object)

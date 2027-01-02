@@ -29,6 +29,7 @@ import {
 } from '@tayzu/auth';
 
 import type { Reauthorization } from '../reauthorization.js';
+import { type IdentityAudit, invitationUpdated, personOf } from './audit-records.js';
 import type { AuthRepository, InvitationRead } from './auth-repository.js';
 import { reportAuthzEngineError } from './authz-engine-error.js';
 import type { NoticeDispatcher } from './notices.js';
@@ -69,6 +70,8 @@ export interface AcceptFlowOptions {
    * deletion marker is not acceptable. Absent, nothing is checked.
    */
   readonly tenantDeletionLookup?: TenantDeletionLookup;
+  /** The record of an accepted invitation (015 design D2). */
+  readonly audit?: IdentityAudit | undefined;
   /** Test seam, awaited immediately before each step; a throw fails that step. */
   readonly onStep?: (step: Step) => void | Promise<void>;
 }
@@ -624,6 +627,10 @@ export function createAcceptFlow(options: AcceptFlowOptions): {
       'tayzu.tenant.id': tenantId,
       'tayzu.identity.invitation.mutation': 'accepted',
     });
+    await options.audit?.after(
+      personOf(tenantId, userId),
+      invitationUpdated(invitation, { state: 'accepted', role }),
+    );
     if (existing === undefined && role === 'admin') {
       await step('admin_notice');
       await notifyAdmins(userId);

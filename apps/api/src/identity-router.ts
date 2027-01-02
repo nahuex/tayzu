@@ -44,6 +44,15 @@ import {
   deleteServiceAccount,
   isValidServiceAccountIdentifier,
 } from './identity/service-accounts.js';
+import {
+  accountLinked,
+  accountUnlinked,
+  createIdentityAudit,
+  credentialCreated,
+  invitationCreated,
+  invitationUpdated,
+  personOf,
+} from './identity/audit-records.js';
 import { withMutationSlot } from './identity/mutation-semaphore.js';
 import type { UserSyncAdapter } from './identity/user-sync-adapter.js';
 import type { AuthRepository } from './identity/auth-repository.js';
@@ -518,7 +527,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
   async function recordInvitationCancel(
     tenantId: string,
     adminId: string,
-    invitationId: string,
+    invitation: { readonly id: string; readonly email?: string },
     reason:
       | 'admin_cancel'
       | 're_invite'
@@ -529,7 +538,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
     cancel: () => Promise<unknown> = () => Promise.resolve(),
   ): Promise<void> {
     const attributes = {
-      'tayzu.identity.invitation.id': invitationId,
+      'tayzu.identity.invitation.id': invitation.id,
       'tayzu.identity.invitation.reason': reason,
     };
     const result = await withIdentitySpan('identity.invitation.cancel', attributes, cancel);
@@ -543,7 +552,17 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
       'tayzu.tenant.id': tenantId,
       'tayzu.identity.invitation.mutation': 'cancelled',
     });
+    // All of them end with the organization, and its own record says so (015 Q14).
+    if (reason === 'org_deletion') return;
+    await audit?.after(
+      personOf(tenantId, adminId),
+      invitationUpdated(invitation, { state: 'cancelled', reason }),
+    );
   }
+
+  const audit = options.appPool && createIdentityAudit(options.appPool, options.authRepository);
+  const callerOf = (context: RawContext) =>
+    personOf(rawTenantId(context), (context['actor'] as { id: string }).id);
 
   return {
     identity: {
@@ -592,6 +611,10 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                   userId === undefined ? kind : 'service_account',
                   'created',
                 );
+                await audit?.after(
+                  callerOf(context),
+                  credentialCreated({ id: created.id, name, kind, serviceAccount: userId }),
+                );
                 return created;
               }),
             ),
@@ -622,6 +645,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                   appPool: options.appPool,
                   tenantId,
                   adminId: (context['actor'] as { id: string }).id,
+                  audit,
                   credentialId: target.id,
                   cap: options.credentialCap ?? DEFAULT_CREDENTIAL_CAP,
                 });
@@ -655,6 +679,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                   appPool: options.appPool,
                   tenantId,
                   adminId: (context['actor'] as { id: string }).id,
+                  audit,
                   credentialId: target.id,
                 });
                 if (kind !== undefined) recordCredentialMutation(tenantId, kind, 'revoked');
@@ -717,6 +742,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                 userSync: options.userSync,
                 tenantId: rawTenantId(context),
                 adminId: (context['actor'] as { id: string }).id,
+                audit,
                 identifier,
                 credentialCap: options.credentialCap ?? DEFAULT_CREDENTIAL_CAP,
                 ...(options.serviceAccountCap === undefined
@@ -752,6 +778,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                 authRepository: options.authRepository,
                 tenantId: rawTenantId(context),
                 adminId: (context['actor'] as { id: string }).id,
+                audit,
                 identifier: user,
               });
             }),
@@ -789,9 +816,10 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                   auth: options.auth,
                   appPool: options.appPool,
                   authRepository: options.authRepository,
-                  cancelInvitation: (invitationId) =>
-                    recordInvitationCancel(tenantId, adminId, invitationId, 'org_deletion', () =>
-                      options.authRepository.markInvitationCancelled(tenantId, invitationId),
+                  audit,
+                  cancelInvitation: (id) =>
+                    recordInvitationCancel(tenantId, adminId, { id }, 'org_deletion', () =>
+                      options.authRepository.markInvitationCancelled(tenantId, id),
                     ),
                   ...(options.notices === undefined ? {} : { notices: options.notices }),
                 });
@@ -881,7 +909,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
             for (const invitation of pending) {
               const headers = context[REQUEST_HEADERS];
               if (!(headers instanceof Headers)) throw new IdentityInputError();
-              await recordInvitationCancel(tenantId, adminId, invitation.id, 'user_created', () =>
+              await recordInvitationCancel(tenantId, adminId, invitation, 'user_created', () =>
                 cancelApi.cancelInvitation({ body: { invitationId: invitation.id }, headers }),
               );
             }
@@ -945,7 +973,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
               for (const previous of earlier) {
                 const now = await options.authRepository.invitationById(tenantId, previous.id);
                 if (now?.status === 'pending') continue;
-                await recordInvitationCancel(tenantId, adminId, previous.id, 're_invite');
+                await recordInvitationCancel(tenantId, adminId, previous, 're_invite');
               }
               const token = generateInvitationToken();
               await (
@@ -979,6 +1007,10 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                 'tayzu.tenant.id': tenantId,
                 'tayzu.identity.invitation.mutation': 'created',
               });
+              await audit?.after(
+                personOf(tenantId, adminId),
+                invitationCreated({ id: invitation.id, email: input.email }, input.role),
+              );
               return { invitationId: invitation.id };
             }),
         }),
@@ -1003,7 +1035,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
             await recordInvitationCancel(
               rawTenantId(context),
               (context['actor'] as { id: string }).id,
-              invitation.id,
+              invitation,
               'admin_cancel',
               () =>
                 cancelApi.cancelInvitation({
@@ -1068,6 +1100,10 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
                     'tayzu.identity.invitation.id': invitation.id,
                   },
                 });
+                await audit?.after(
+                  callerOf(context),
+                  invitationUpdated(invitation, { state: 'pending', sentAgain: true }),
+                );
                 return { invitationId: invitation.id };
               },
             ),
@@ -1110,6 +1146,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
               }
             });
             emitAdminLinkEvent('linked', context);
+            await audit?.afterOfMember(callerOf(context), accountLinked(userId));
           },
         }),
         // Design D10: members only; the service repeats the target checks and sends the notice.
@@ -1239,7 +1276,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
               ];
               for (const { reason, invitations } of toCancel) {
                 for (const invitation of invitations) {
-                  await recordInvitationCancel(tenantId, adminId, invitation.id, reason, () =>
+                  await recordInvitationCancel(tenantId, adminId, invitation, reason, () =>
                     options.authRepository.markInvitationCancelled(tenantId, invitation.id),
                   );
                 }
@@ -1290,6 +1327,7 @@ export function createIdentityRouter(options: CreateIdentityRouterOptions) {
               });
             }
             emitAdminLinkEvent('unlinked', context);
+            await audit?.afterOfMember(callerOf(context), accountUnlinked(userId));
           },
         }),
       },

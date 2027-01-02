@@ -15,8 +15,8 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       personal view, over 256 KiB, on behalf of somebody, a blueprint with what goes with it, and `seq` in both tables with writes at the same time.
 - [x] 2.3 Workflows and integrations. Verify: each kind, a secret and a signing key without their value, a literal in each part of a
       webhook, that `_workflow` is not twice, and that the workflows still see every change.
-- [ ] 2.4 Invitations, credentials, linked accounts and the second factor (D2). Verify: each one, and a record that cannot be written.
-- [ ] 2.5 Every route that changes something has a record or an exemption (D2). Verify: the list, over the three contracts and the identity one.
+- [x] 2.4 Invitations, credentials, linked accounts and the second factor (D2). Verify: each one, and a record that cannot be written.
+- [x] 2.5 Every route that changes something has a record or an exemption (D2). Verify: the list, over the three contracts and the identity one.
 
 ### 3. To read it
 
