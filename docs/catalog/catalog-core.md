@@ -373,14 +373,14 @@ tenant:
 
 Every log record carries the active trace and span IDs. `catalog_change_event`
 rows store the same `trace_id`, so an audit entry, its trace and its database
-event can be joined. The durable audit record is the append-only
-`catalog_change_event` table; `catalog.audit.mutation` is a best-effort copy
-for centralized logging.
+event can be joined. The durable audit record is in the append-only tables
+`catalog_change_event` and `audit_event` ([the audit log](audit-log.md));
+`catalog.audit.mutation` is a best-effort copy for centralized logging.
 
 `tayzu.catalog.resource.kind` is `blueprint`, `entity`, `layout`, `saved_view`,
-`appearance`, `scorecard`, `scorecard_group` or `rule_exception`. Layouts, saved views, the appearance, scorecards and their groups write no
-`catalog_change_event` row, so for them `catalog.audit.mutation` is the only
-record and has no `tayzu.catalog.change_event.seq`. The appearance and a
+`appearance`, `scorecard`, `scorecard_group` or `rule_exception`. Layouts, saved views, the appearance, scorecards and their groups write their
+row in `audit_event`, so for them `catalog.audit.mutation`
+has no `tayzu.catalog.change_event.seq`. The appearance and a
 group belong to no blueprint, so they have no `tayzu.catalog.blueprint.identifier` either. A group has one record more
 for each scorecard that it writes or deletes. The
 resource identifier is the blueprint's for a layout, the UUID for a saved view

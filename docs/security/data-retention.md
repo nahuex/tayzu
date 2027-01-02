@@ -447,6 +447,13 @@ The lists of [who writes the entities](../catalog/entity-permissions.md) have th
 person or a team is deleted, give nothing to anybody, and the page marks them until an administrator takes them out. They go with the
 blueprint and with the organization. The logs have internal ids and never the emails.
 
+## Who changed what
+
+[The audit log](../catalog/audit-log.md) is in `catalog_change_event` and `audit_event`. Nobody can change or delete a row, and both are
+kept until the purge of the organization, which deletes them. They have personal data that outlives its origin: the values that an entity
+had before, the emails of the lists of permissions, and the ones of invitations, linked accounts and second factors. Only an
+administrator reads them, but the history of an entity, which whoever sees the entity can read. They have no secret.
+
 ## Workflows
 
 What `006` keeps, and for how long (design D2, D5, D11 and D13). The worker deletes the

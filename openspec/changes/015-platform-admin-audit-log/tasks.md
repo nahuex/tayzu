@@ -35,6 +35,6 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 - [x] 5.1 E2E. Verify: an administrator changes the permissions of a blueprint and finds it in the log, and a member sees the history
       of an entity and not the log. Accessibility in both themes and both widths.
-- [ ] 5.2 _(setup)_ Docs: a guide, the attack surfaces, the retention and an ADR for D1.
+- [x] 5.2 _(setup)_ Docs: a guide, the attack surfaces, the retention and an ADR for D1.
 - [ ] 5.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 5.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
