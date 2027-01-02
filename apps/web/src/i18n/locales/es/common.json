@@ -20,7 +20,8 @@
     "label": "Menú de usuario",
     "setUpMfa": "Configurar la autenticación de dos factores",
     "workflowSecrets": "Secretos de workflows",
-    "blueprints": "Blueprints"
+    "blueprints": "Blueprints",
+    "auditLog": "Registro de auditoría"
   },
   "role": {
     "owner": "Propietario",

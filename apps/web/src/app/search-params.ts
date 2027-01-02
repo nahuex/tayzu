@@ -59,7 +59,7 @@ export function stringifySearch(search: Record<string, unknown>): string {
 export const SORT_FIELDS = ['identifier', 'title', 'updatedAt'] as const;
 export const SORT_ORDERS = ['asc', 'desc'] as const;
 export const PAGE_SIZES = [25, 50, 100] as const;
-export const ENTITY_TABS = ['details', 'related', 'scorecards', 'runs'] as const;
+export const ENTITY_TABS = ['details', 'related', 'scorecards', 'runs', 'history'] as const;
 /** The tab of a property that is a page (060 design D4), of the spec or of the status. */
 export type PageTab = `page:${string}` | `status-page:${string}`;
 const PAGE_TAB = /^(?:status-)?page:[^:]{1,64}$/;
@@ -76,6 +76,35 @@ export const TRIGGER_TYPES = ['manual', 'event', 'schedule', 'workflow', 'run'] 
 /** `CatalogLimits`: the longest cursor and search query the API accepts. */
 export const MAX_CURSOR_LENGTH = 512;
 export const MAX_QUERY_LENGTH = 100;
+
+/** The longest identifier that a search of the audit log accepts. */
+export const MAX_AUDIT_TEXT_LENGTH = 256;
+const AUDIT_AUTHOR = /^(?:user|agent|integration|system|workflow):[^]{1,256}$/;
+
+/** As the API has them (`audit-kinds.ts`), in the order of the list to choose from. */
+export const AUDIT_KINDS = [
+  'blueprint',
+  'entity',
+  'person',
+  'team',
+  'blueprint_permissions',
+  'layout',
+  'saved_view',
+  'appearance',
+  'scorecard',
+  'scorecard_group',
+  'rule_exception',
+  'workflow',
+  'workflow_secret',
+  'workflow_signing_key',
+  'integration',
+  'invitation',
+  'credential',
+  'sso_account',
+  'second_factor',
+  'organization',
+] as const;
+export const AUDIT_ACTIONS = ['created', 'updated', 'deleted'] as const;
 
 export type SortField = (typeof SORT_FIELDS)[number];
 export type SortOrder = (typeof SORT_ORDERS)[number];
@@ -187,6 +216,32 @@ export const workflowSearchSchema = z
     again,
   }));
 
+/** A text that the API takes in the audit log. An empty one says nothing. */
+const auditText = z.string().min(1).max(MAX_AUDIT_TEXT_LENGTH).optional().catch(undefined);
+
+/** `/settings/audit-log`: which changes are listed (015 design D6). */
+export const auditLogSearchSchema = z
+  .object({
+    kind: z.enum(AUDIT_KINDS).optional().catch(undefined),
+    action: z.enum(AUDIT_ACTIONS).optional().catch(undefined),
+    blueprint: auditText,
+    resource: auditText,
+    from: day,
+    /** Included. */
+    to: day,
+    /** Who did it, or on behalf of whom: `user:` and an id. */
+    author: z.string().regex(AUDIT_AUTHOR).optional().catch(undefined),
+  })
+  .transform(({ kind, action, blueprint, resource, from, to, author }) => ({
+    kind,
+    action,
+    blueprint,
+    resource,
+    from,
+    to,
+    author,
+  }));
+
 /** `/scorecards`: the open tab. */
 export const SCORECARDS_SEARCH_DEFAULTS = { tab: 'scorecards' } as const;
 export const scorecardsSearchSchema = z
@@ -293,6 +348,7 @@ export const omitDefaultReturnTo: SearchMiddleware<SignInSearch> = ({ search, ne
 export type TableSearch = z.output<typeof tableSearchSchema>;
 export type EntitySearch = z.output<typeof entitySearchSchema>;
 export type RunsSearch = z.output<typeof runsSearchSchema>;
+export type AuditLogSearch = z.output<typeof auditLogSearchSchema>;
 export type SearchPageSearch = z.output<typeof searchPageSearchSchema>;
 export type SignInSearch = z.output<typeof signInSearchSchema>;
 export type GatePageSearch = z.output<typeof gatePageSearchSchema>;

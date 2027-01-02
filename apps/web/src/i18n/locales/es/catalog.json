@@ -276,7 +276,8 @@
       "details": "Detalles",
       "related": "Relacionadas",
       "scorecards": "Scorecards",
-      "runs": "Ejecuciones"
+      "runs": "Ejecuciones",
+      "history": "Historial"
     },
     "page": {
       "open": "Abrir {{title}}",
@@ -366,6 +367,93 @@
       "forbidden": "No tienes permiso para ver esta entidad.",
       "server": "No se pudo cargar la entidad. Inténtalo de nuevo más tarde.",
       "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo."
+    }
+  },
+  "history": {
+    "title": "Registro de auditoría",
+    "description": "Quién cambió qué en la organización, lo más reciente primero.",
+    "loading": "Cargando los cambios…",
+    "list": "Cambios",
+    "empty": "Todavía no hay cambios.",
+    "noMatch": "Ningún cambio coincide con estos filtros.",
+    "more": "Cargar más",
+    "searchedUntil": "No hay más cambios desde el {{date}}.",
+    "older": "Buscar cambios anteriores",
+    "filter": {
+      "title": "Filtros",
+      "any": "Cualquiera",
+      "kind": "Tipo",
+      "action": "Acción",
+      "blueprint": "Blueprint",
+      "identifier": "Identificador",
+      "from": "Desde",
+      "to": "Hasta",
+      "clear": "Quitar los filtros"
+    },
+    "kind": {
+      "blueprint": "Blueprint",
+      "entity": "Entidad",
+      "person": "Persona",
+      "team": "Equipo",
+      "blueprint_permissions": "Permisos",
+      "layout": "Diseño",
+      "saved_view": "Vista",
+      "appearance": "Apariencia",
+      "scorecard": "Scorecard",
+      "scorecard_group": "Grupo de scorecards",
+      "rule_exception": "Excepción",
+      "workflow": "Workflow",
+      "workflow_secret": "Secreto de workflow",
+      "workflow_signing_key": "Clave de firma",
+      "integration": "Integración",
+      "invitation": "Invitación",
+      "credential": "Credencial",
+      "sso_account": "Cuenta vinculada",
+      "second_factor": "Segundo factor",
+      "organization": "Organización"
+    },
+    "action": {
+      "created": "Creación",
+      "updated": "Cambio",
+      "deleted": "Eliminación"
+    },
+    "author": {
+      "user": "Persona {{name}}",
+      "agent": "Agente {{name}}",
+      "integration": "Integración {{name}}",
+      "system": "Sistema {{name}}",
+      "workflow": "Workflow {{name}}",
+      "onBehalfOf": "{{author}}, en nombre de {{person}}",
+      "only": "Solo lo que hizo {{name}}",
+      "doneBy": "Hecho por {{name}}",
+      "everybody": "Mostrar a todos"
+    },
+    "compare": {
+      "show": "Mostrar qué cambió",
+      "field": "Campo",
+      "before": "Antes",
+      "after": "Después",
+      "noValue": "Sin valor",
+      "emptyValue": "Vacío",
+      "yes": "Sí",
+      "no": "No",
+      "hidden": "Oculto",
+      "hiddenChanged": "Oculto, y cambió",
+      "host": "Host: {{host}}",
+      "secrets": "Secretos: {{names}}",
+      "same": "Se guardó sin cambios.",
+      "tooLarge": "Los valores eran demasiado grandes para guardarlos.",
+      "fields": "Campos que cambiaron: {{names}}",
+      "more": "y {{number}} más"
+    },
+    "error": {
+      "server": "No se pudieron cargar los cambios. Inténtalo de nuevo más tarde.",
+      "limit": "La búsqueda tardó demasiado. Usa más filtros, o menos días, e inténtalo de nuevo.",
+      "validation": "Estos filtros no son válidos. Comprueba que el primer día no sea posterior al último.",
+      "forbidden": "No tienes permiso para ver estos cambios.",
+      "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.",
+      "notFound": "Esta entidad ya no existe.",
+      "busy": "No se pudieron cargar los cambios. Inténtalo de nuevo más tarde."
     }
   }
 }

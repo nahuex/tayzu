@@ -31,6 +31,7 @@
  *   'mfaEnrol', 'stepUpComplete', 'home', 'catalogTable', 'entity', 'search',
  *   'settingsAppearance', // 047 task 13.3
  *   'settingsTeams', 'settingsTeam', // 053 tasks 8.1 and 8.3
+ *   'settingsAuditLog', // 015 task 4.1
  * ];
  * export type PageName = (typeof PAGE_NAMES)[number];
  * export type AppPages = Record<PageName, ComponentType>;
@@ -54,8 +55,8 @@
  * - `/catalog/$blueprint`: `sort` `identifier` | `title` | `updatedAt`, `order` `asc` |
  *   `desc`, `pageSize` 25 | 50 | 100 and `view`, each absent by default and when invalid
  *   (047 D8; what a malformed `view` becomes is left open), `cursor` a string of at most 512 characters (default absent).
- * - `/catalog/$blueprint/$entity`: `tab` `details` | `related` | `scorecards` | `runs`
- *   (default `details`).
+ * - `/catalog/$blueprint/$entity`: `tab` `details` | `related` | `scorecards` | `runs` |
+ *   `history` (default `details`).
  * - `/search`: `q` a string of at most 100 characters (default absent); a query of digits
  *   stays the same text.
  * - `/sign-in`: `returnTo`, always `safeReturnPath(raw)`, so `/` when absent or hostile.
@@ -108,6 +109,7 @@ const ROUTES: readonly (readonly [PageName, string])[] = [
   ['workflowRun', '/workflow-runs/run-1'],
   ['newWorkflow', '/new-workflow'],
   ['settingsWorkflowSecrets', '/settings/workflow-secrets'],
+  ['settingsAuditLog', '/settings/audit-log'],
   ['scorecards', '/scorecards'],
   ['scorecard', '/scorecards/service/production-readiness'],
   ['newScorecard', '/new-scorecard'],
@@ -157,6 +159,7 @@ const PROBES: AppPages = {
   workflowRun: () => <Probe name="workflowRun" />,
   newWorkflow: () => <Probe name="newWorkflow" />,
   settingsWorkflowSecrets: () => <Probe name="settingsWorkflowSecrets" />,
+  settingsAuditLog: () => <Probe name="settingsAuditLog" />,
   scorecards: () => <Probe name="scorecards" />,
   scorecard: () => <Probe name="scorecard" />,
   newScorecard: () => <Probe name="newScorecard" />,
@@ -440,11 +443,14 @@ describe('the entity search params', () => {
     expect((await pageProps('entity')).search.tab).toBe('details');
   });
 
-  it.each(['details', 'related', 'scorecards', 'runs'])('keeps the tab %s', async (tab) => {
-    await renderAt(`/catalog/service/payments-api?tab=${tab}`);
+  it.each(['details', 'related', 'scorecards', 'runs', 'history'])(
+    'keeps the tab %s',
+    async (tab) => {
+      await renderAt(`/catalog/service/payments-api?tab=${tab}`);
 
-    expect((await pageProps('entity')).search.tab).toBe(tab);
-  });
+      expect((await pageProps('entity')).search.tab).toBe(tab);
+    },
+  );
 
   it.each(['?tab=bogus', '?tab=Related', '?tab=', '?tab=1'])(
     'replaces the invalid tab in %s by details',
@@ -496,6 +502,46 @@ it('ignores a run to start from that is too long', async () => {
   await renderAt(`/workflows/deploy?state=failed&again=${'r'.repeat(3000)}`);
 
   expect((await pageProps('workflow')).search).toEqual({ state: 'failed' });
+});
+
+// 015 design D6.
+describe('the search params of the audit log', () => {
+  const searchOf = async (query: string) => {
+    await renderAt(`/settings/audit-log${query}`);
+    return (await pageProps('settingsAuditLog')).search;
+  };
+
+  it('keeps the filters', async () => {
+    expect(
+      await searchOf(
+        '?kind=blueprint_permissions&action=updated&blueprint=service&resource=2024' +
+          '&from=2026-12-01&to=2026-12-31&author=user:u_1',
+      ),
+    ).toEqual({
+      kind: 'blueprint_permissions',
+      action: 'updated',
+      blueprint: 'service',
+      resource: '2024',
+      from: '2026-12-01',
+      to: '2026-12-31',
+      author: 'user:u_1',
+    });
+  });
+
+  it('ignores each wrong value on its own', async () => {
+    const long = 'x'.repeat(257);
+    expect(
+      await searchOf(
+        `?kind=Entity&action=status_updated&blueprint=${long}&resource=${long}` +
+          '&from=2026-02-30&to=2026-12-1&author=u_1',
+      ),
+    ).toEqual({});
+    cleanup();
+
+    expect(await searchOf('?kind=team&author=user:&blueprint=&resource=')).toEqual({
+      kind: 'team',
+    });
+  });
 });
 
 describe('the search page search params', () => {

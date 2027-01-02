@@ -60,6 +60,7 @@ import {
   IntegrationPage,
   IntegrationsPage,
 } from '../settings/lazy-integrations-pages.js';
+import { AuditLogPage } from '../settings/lazy-audit-log-page.js';
 import { TeamPage, TeamsPage } from '../settings/lazy-teams-pages.js';
 import {
   NewWorkflowPage,
@@ -83,6 +84,7 @@ import {
   ENTITY_SEARCH_DEFAULTS,
   SCORECARDS_SEARCH_DEFAULTS,
   connectionReturnSearchSchema,
+  auditLogSearchSchema,
   entitySearchSchema,
   gatePageSearchSchema,
   newScorecardSearchSchema,
@@ -129,6 +131,7 @@ export const PAGE_NAMES = [
   'workflowRun',
   'newWorkflow',
   'settingsWorkflowSecrets',
+  'settingsAuditLog',
   'scorecards',
   'scorecard',
   'newScorecard',
@@ -174,6 +177,7 @@ const DEFAULT_PAGES: AppPageOptions = {
   workflowRun: WorkflowRunPage,
   newWorkflow: NewWorkflowPage,
   settingsWorkflowSecrets: WorkflowSecretsPage,
+  settingsAuditLog: AuditLogPage,
   scorecards: ScorecardsPage,
   scorecard: ScorecardPage,
   newScorecard: NewScorecardPage,
@@ -407,6 +411,13 @@ function buildRouteTree(
         path: 'settings/workflow-secrets',
         beforeLoad: guard('/settings/workflow-secrets'),
         component: routeComponent(pages.settingsWorkflowSecrets),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/audit-log',
+        validateSearch: auditLogSearchSchema,
+        beforeLoad: guard('/settings/audit-log'),
+        component: routeComponent(pages.settingsAuditLog),
       }),
       createRoute({
         getParentRoute: () => shellRoute,
