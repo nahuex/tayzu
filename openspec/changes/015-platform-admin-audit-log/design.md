@@ -105,10 +105,10 @@ guide of retention says so.
 
 | Kind | Name | What |
 |---|---|---|
-| Span | `catalog.audit_log.list`, `catalog.audit_log.of_entity` | By the pipeline |
+| Span | `catalog.audit_log.list`, `catalog.audit_log.of_entity` | By the pipeline. The second has `tayzu.catalog.blueprint.identifier` |
 | Span attribute | `tayzu.catalog.result.count`, `tayzu.catalog.audit_log.filters` | How many rows, and the names of the filters |
-| Metric | `tayzu.audit.write_failures` | Counter, `{failure}`, by kind: a record of D2 that was not written |
-| Log event | `catalog.audit.write_failed` | Error, with the tenant and the kind: the same record |
+| Metric | `tayzu.audit.write_failures` | Counter, `{failure}`, by `tayzu.tenant.id` and `tayzu.audit.kind`: a record of D2 that was not written |
+| Log event | `catalog.audit.write_failed` | Error, with the same two attributes: the same record |
 | Log event | `catalog.audit.log_read` | Who read, and the names of the filters |
 
 ## Risks

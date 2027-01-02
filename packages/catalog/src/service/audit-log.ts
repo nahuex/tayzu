@@ -41,7 +41,12 @@ import { selectEntityRow } from '../persistence/entities-repository.js';
 import { logger } from '../telemetry/instruments.js';
 import { type EntityInput, entityViewCheck } from './entity-view.js';
 import { type AuthorizationDeclaration, defineCatalogOperation } from './pipeline.js';
-import { type NamedActor, type ReadMemberNames, readNoNames } from './rule-exceptions.js';
+import {
+  blueprintOf,
+  type NamedActor,
+  type ReadMemberNames,
+  readNoNames,
+} from './rule-exceptions.js';
 import { withinTime } from './scorecard-reads.js';
 
 const DAY_MS = 86_400_000;
@@ -332,7 +337,7 @@ export function createAuditLogService({
     compose: async ({ ctx, input }) => {
       const { tenantId } = ctx;
       const { blueprint, entity } = input;
-      trace.getActiveSpan()?.setAttribute('tayzu.catalog.blueprint.identifier', blueprint);
+      trace.getActiveSpan()?.setAttribute('tayzu.catalog.blueprint.identifier', blueprintOf(input));
       const { pageSize, before = NO_END } = parseEntityHistoryInput(input, limits);
       const { rows, next } = await withTenantTransaction(
         pool,

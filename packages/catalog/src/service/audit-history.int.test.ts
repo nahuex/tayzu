@@ -353,4 +353,15 @@ describe('Its telemetry (015 task 3.3, "Observability contract")', () => {
     expect(JSON.stringify(attributes)).not.toContain('marker-value');
     expect(finishedLogRecords(harness.logExporter, 'catalog.audit.log_read')).toEqual([]);
   });
+
+  it('the span never has what is no identifier of a blueprint', async () => {
+    const { member } = await newTenant();
+    await harness.reset();
+
+    await refusal(log.ofEntity(member, { ...API, blueprint: 'somebody@example.com' }));
+    await harness.forceFlush();
+
+    const { attributes } = onlySpan(harness.spanExporter, SPAN);
+    expect(JSON.stringify(attributes)).not.toContain('@');
+  });
 });

@@ -62,10 +62,10 @@ const URL_ATTRIBUTES = ['url.full', 'http.url', 'http.target', 'url.path', 'http
 const SPA_TEMPLATE = '/{spa}';
 
 /**
- * The twenty-seven route templates whose path carries an identifier (email, invitation id,
+ * The twenty-eight route templates whose path carries an identifier (email, invitation id,
  * credential id, team, name of a secret): the fourteen path templates of the identity routes (design D10, and
- * `DELETE /v1/organization` of change 045 D9), the seven catalog `_user` routes (D12,
- * Resolved decision Q119, 012 D4, 007 D6 and 057 D6), the three team routes (053 D2) and three of the workflows (006).
+ * `DELETE /v1/organization` of change 045 D9), the eight catalog `_user` routes (D12,
+ * Resolved decision Q119, 012 D4, 007 D6, 057 D6 and 015 D4), the three team routes (053 D2) and three of the workflows (006).
  * `{x}` matches any non-empty segment, percent-encoded or not.
  */
 const ROUTE_TEMPLATES: readonly (readonly string[])[] = [
